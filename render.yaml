@@ -1,0 +1,47 @@
+# Render Blueprint for the backend (Render reads render.yaml from the repo root).
+# Dashboard: New -> Blueprint -> pick this repo. Or create the Web Service by hand with the
+# same values (see README "Deployment"). Secrets marked `sync: false` are typed in the
+# dashboard and never stored in git.
+services:
+  - type: web
+    name: kaarigar-api
+    runtime: python
+    plan: free
+    region: singapore          # closest Render region to India
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: LLM_MODE
+        value: live
+      - key: GEMINI_MODEL
+        value: gemini-3-flash-preview
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.5-flash
+      - key: ALLOW_FALLBACK
+        value: "true"
+      - key: GEMINI_TIMEOUT_S
+        value: "60"
+      - key: DAILY_LLM_CALL_LIMIT
+        value: "300"
+      - key: AI_RATE_LIMIT_PER_MIN
+        value: "10"
+      - key: MAX_UPLOAD_MB
+        value: "8"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      # --- set these in the dashboard ---
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: CORS_ORIGINS          # e.g. https://kaarigar-connect.vercel.app (comma-separated)
+        sync: false
+      - key: CORS_ORIGIN_REGEX     # optional, e.g. ^https://kaarigar-connect-[a-z0-9-]+\.vercel\.app$
+        sync: false

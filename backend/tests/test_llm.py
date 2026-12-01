@@ -35,6 +35,8 @@ class FakeModels:
         out = self.outputs.pop(0)
         if isinstance(out, Exception):
             raise out
+        if not isinstance(out, str):  # a prepared tool turn
+            return out
         usage = SimpleNamespace(prompt_token_count=10, candidates_token_count=5, thoughts_token_count=None)
         return SimpleNamespace(text=out, usage_metadata=usage)
 
@@ -203,3 +205,74 @@ def test_httpx2_timeout_triggers_fallback(fake) -> None:
     models = install([httpx2.ReadTimeout("slow")] * 3 + ["ok"])
     assert llm.generate_text("hi", node="test") == "ok"
     assert models.calls[-1]["model"] == "fallback-model"
+
+
+# ------------------------------------------------------------- tool agent
+
+
+def tool_turn(*calls: tuple[str, dict]) -> SimpleNamespace:
+    """A fake model response requesting the given tool calls (none = final answer)."""
+    fcs = [SimpleNamespace(id=f"c{i}", name=n, args=a) for i, (n, a) in enumerate(calls)]
+    usage = SimpleNamespace(prompt_token_count=7, candidates_token_count=3, thoughts_token_count=1)
+    return SimpleNamespace(function_calls=fcs or None,
+                           candidates=[SimpleNamespace(content=f"model-turn-{len(fcs)}")],
+                           usage_metadata=usage, text=None)
+
+
+def make_tools(seen: list) -> list[llm.Tool]:
+    def price(qty: int = 1) -> dict:
+        seen.append(("price", qty))
+        return {"unit": 700, "qty": qty}
+
+    def boom() -> dict:
+        raise RuntimeError("db down")
+
+    obj = {"type": "object", "properties": {"qty": {"type": "integer"}}}
+    return [llm.Tool("price", "get a price", obj, price),
+            llm.Tool("boom", "always fails", {"type": "object", "properties": {}}, boom)]
+
+
+def test_tool_agent_runs_requested_tools_and_returns_results(fake) -> None:
+    install, logged = fake
+    seen: list = []
+    models = install([tool_turn(("price", {"qty": 3}), ("boom", {})), tool_turn()])
+    calls = llm.run_tool_agent("hi", make_tools(seen), node="agent", variant="n2")
+
+    assert seen == [("price", 3)]
+    assert [(c.name, c.result) for c in calls] == [
+        ("price", {"unit": 700, "qty": 3}),
+        ("boom", {"error": "RuntimeError: db down"}),  # tool errors go back to the model
+    ]
+    # 2 model calls (tool request + final), one llm_calls row each, tagged.
+    assert len(models.calls) == 2 and len(logged) == 2
+    assert all(r["node"] == "agent" and r["variant"] == "n2" for r in logged)
+    assert logged[0]["output_tokens"] == 4  # candidates + thoughts
+    # Second request carries: prompt, model turn, our function responses.
+    second = models.calls[1]["contents"]
+    assert len(second) == 3 and second[1] == "model-turn-2"
+    responses = [p.function_response for p in second[2].parts]
+    assert [(r.id, r.name) for r in responses] == [("c0", "price"), ("c1", "boom")]
+    assert models.calls[0]["config"].tools[0].function_declarations[0].name == "price"
+
+
+def test_tool_agent_stops_at_max_steps(fake) -> None:
+    install, _ = fake
+    models = install([tool_turn(("price", {}))] * 5)
+    calls = llm.run_tool_agent("hi", make_tools([]), node="agent", max_steps=3)
+    assert len(models.calls) == 3 and len(calls) == 3
+
+
+def test_tool_agent_stop_when(fake) -> None:
+    install, _ = fake
+    models = install([tool_turn(("price", {})), tool_turn(("price", {}))])
+    llm.run_tool_agent("hi", make_tools([]), node="agent",
+                       stop_when=lambda calls: any(c.name == "price" for c in calls))
+    assert len(models.calls) == 1  # saved a call
+
+
+def test_tool_agent_unknown_tool_and_bad_args(fake) -> None:
+    install, _ = fake
+    install([tool_turn(("nope", {}), ("price", {"colour": "red"})), tool_turn()])
+    calls = llm.run_tool_agent("hi", make_tools([]), node="agent")
+    assert calls[0].result == {"error": "unknown tool 'nope'"}
+    assert calls[1].result["error"].startswith("TypeError")

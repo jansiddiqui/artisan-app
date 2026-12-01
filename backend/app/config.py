@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +25,20 @@ class Settings(BaseSettings):
     ALLOW_FALLBACK: bool = True
     # Per-attempt timeout for a Gemini request.
     GEMINI_TIMEOUT_S: float = 60.0
+    # "fake" = deterministic fake LLM for UI work/demos/e2e (no Gemini calls, model='fake'
+    # in llm_calls). Never use fake for experiments.
+    LLM_MODE: Literal["live", "fake"] = "live"
+    FAKE_DELAY_S: float = 1.5  # simulated latency per fake call
+
+    # ---- protection for the public deployment (0 disables a limit)
+    DAILY_LLM_CALL_LIMIT: int = 300      # live Gemini calls per day (India time), across all users
+    AI_RATE_LIMIT_PER_MIN: int = 10      # AI requests per minute per IP
+    MAX_UPLOAD_MB: float = 8.0
+    # Render/Vercel sit behind proxies: read the client IP from X-Forwarded-For.
+    TRUST_PROXY_HEADERS: bool = False
+    # Optional regex for extra allowed origins, e.g. Vercel preview URLs:
+    # ^https://kaarigar-[a-z0-9-]+\.vercel\.app$
+    CORS_ORIGIN_REGEX: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
     CORS_ORIGINS: str = "http://localhost:5173"
@@ -31,7 +46,8 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         """CORS_ORIGINS is a comma-separated string; split it into a list."""
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        # Browsers send origins without a trailing slash; tolerate one pasted from the address bar.
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
 
 @lru_cache

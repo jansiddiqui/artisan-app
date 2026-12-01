@@ -117,8 +117,10 @@ Variants: `n0` = LLM with floor price written in prompt only, no tool, no guard.
 - **P1 Setup**: repo layout, requirements, config, `llm.py` wrapper, `supabase/schema.sql`, `/health`, `.env.example`, README run steps.
 - **P2 Catalog backend**: catalog graph + endpoints + variants + tests (mock Gemini in unit tests; one optional live test marked `@pytest.mark.live`).
 - **P3 Negotiation backend**: policy.py + guard.py with thorough unit tests FIRST, then graph + endpoints + variants.
-- **P4 Web seller flow** (mobile-first UI): onboarding (name/role/lang), camera/gallery upload, answer questions + prices, review/edit listing, publish, my products, pending replies inbox with approve/edit/reject.
-- **P5 Web buyer flow**: browse products, product detail, chat (poll every 3s), mock order.
+- **P4+P5 Web app (merged, built together)**:
+  - seller flow (mobile-first UI): onboarding (name/role/lang), camera/gallery upload, answer questions + prices, review/edit listing, publish, my products, pending replies inbox with approve/edit/reject.
+  - buyer flow: browse products, product detail, chat (poll every 3s), mock order.
+  - backend `LLM_MODE=fake` for UI work and e2e tests (no Gemini calls; llm_calls rows get model='fake').
 - **P6 Deploy**: render.yaml for backend, Vercel config for /web, CORS for the Vercel domain, PWA install check on Android Chrome.
 - **P7 Eval harness**: `eval/` scripts that run variants over datasets (CSV/JSON) and write results CSV: catalog (attributes, claims, verifier output, latency, tokens) and negotiation (decision, amounts, guard blocks, floor violations).
 

@@ -2,10 +2,12 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app import db
 from app.catalog import graph
+from app.config import get_settings
+from app.limits import ai_rate_limit
 from app.schemas import (
     AnalyzeResponse,
     ArtisanFacts,
@@ -18,12 +20,14 @@ from app.schemas import (
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+# Phone cameras produce JPEG; PNG/WebP for screenshots and gallery images.
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
-@router.post("/analyze", response_model=AnalyzeResponse, status_code=201)
+@router.post("/analyze", response_model=AnalyzeResponse, status_code=201,
+             dependencies=[Depends(ai_rate_limit)])
 def analyze(
-    image: UploadFile = File(..., description="Product photo (JPEG/PNG/WebP...)"),
+    image: UploadFile = File(..., description="Product photo (JPEG, PNG or WebP, max 8 MB)"),
     seller_id: UUID = Form(...),
     variant: Variant = Query("full"),
 ) -> AnalyzeResponse:
@@ -32,13 +36,15 @@ def analyze(
         raise HTTPException(404, "seller not found")
     if seller["role"] != "seller":
         raise HTTPException(422, "user is not a seller")
-    if not (image.content_type or "").startswith("image/"):
-        raise HTTPException(422, "upload must be an image")
-    data = image.file.read()
+    if (image.content_type or "").lower() not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(422, "upload must be a JPEG, PNG or WebP image")
+    max_mb = get_settings().MAX_UPLOAD_MB
+    max_bytes = int(max_mb * 1024 * 1024)
+    data = image.file.read(max_bytes + 1)  # never read more than the limit + 1 byte
     if not data:
         raise HTTPException(422, "image file is empty")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "image is larger than 15 MB")
+    if len(data) > max_bytes:
+        raise HTTPException(413, f"image is larger than {max_mb:g} MB")
 
     try:
         product = graph.run_analyze(data, str(seller_id), variant)
@@ -55,7 +61,8 @@ def analyze(
     )
 
 
-@router.post("/{product_id}/generate", response_model=GenerateResponse)
+@router.post("/{product_id}/generate", response_model=GenerateResponse,
+             dependencies=[Depends(ai_rate_limit)])
 def generate(
     product_id: UUID, facts: ArtisanFacts, variant: Variant = Query("full")
 ) -> GenerateResponse:

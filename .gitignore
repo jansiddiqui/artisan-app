@@ -11,3 +11,10 @@ __pycache__/
 # Node / build
 node_modules/
 dist/
+
+# Web build/test output
+test-results/
+playwright-report/
+dev-dist/
+.env.local
+dist-pwa-test/

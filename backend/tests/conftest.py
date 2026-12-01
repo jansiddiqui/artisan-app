@@ -1,75 +1,35 @@
 """Shared fakes: an in-memory DB and a scripted LLM. Unit tests never touch real APIs."""
 
 import io
-import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable
 
 import pytest
 from PIL import Image
 
-from app import db, llm
+from app import llm
 from app.schemas import Attribute, AttributeExtraction, ClaimCheck, Listing, VerifyOutput
+from tests.fakes import FakeDB
 
 # ------------------------------------------------------------------ fake DB
 
 
-class FakeDB:
-    def __init__(self) -> None:
-        self.users: dict[str, dict] = {}
-        self.products: dict[str, dict] = {}
-        self.images: dict[str, bytes] = {}
+@pytest.fixture(autouse=True)
+def _fresh_limits(monkeypatch: pytest.MonkeyPatch):
+    """Every test starts with an empty rate limiter and daily budget, and the budget never
+    counts rows in the real database."""
+    from app import db, limits
 
-    @staticmethod
-    def _new(row: dict) -> dict:
-        return {"id": str(uuid.uuid4()), "created_at": datetime.now(timezone.utc).isoformat(), **row}
-
-    def insert_user(self, row: dict) -> dict:
-        user = self._new(row)
-        self.users[user["id"]] = user
-        return user
-
-    def get_user(self, user_id: str) -> dict | None:
-        return self.users.get(user_id)
-
-    def insert_product(self, row: dict) -> dict:
-        product = self._new(
-            {"max_discount_pct": 0, "bulk_tiers": [], "allow_customization": False, **row}
-        )
-        self.products[product["id"]] = product
-        return product
-
-    def get_product(self, product_id: str) -> dict | None:
-        return self.products.get(product_id)
-
-    def update_product(self, product_id: str, fields: dict) -> dict:
-        self.products[product_id].update(fields)
-        return self.products[product_id]
-
-    def list_products(self, *, status: str | None = None, seller_id: str | None = None) -> list[dict]:
-        return [
-            p for p in self.products.values()
-            if (status is None or p["status"] == status)
-            and (seller_id is None or p["seller_id"] == seller_id)
-        ]
-
-    def upload_image(self, data: bytes, filename: str, content_type: str) -> str:
-        url = f"https://fake.storage/{uuid.uuid4().hex}.jpg"
-        self.images[url] = data
-        return url
-
-    def download_image(self, url: str) -> bytes:
-        return self.images[url]
+    limits.limiter.reset()
+    limits.daily_budget.reset()
+    monkeypatch.setattr(db, "count_live_llm_calls_since", lambda iso: 0)
+    yield
+    limits.limiter.reset()
+    limits.daily_budget.reset()
 
 
 @pytest.fixture
 def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDB:
-    fake = FakeDB()
-    for name in ("insert_user", "get_user", "insert_product", "get_product", "update_product",
-                 "list_products", "upload_image", "download_image"):
-        monkeypatch.setattr(db, name, getattr(fake, name))
-    monkeypatch.setattr(db, "log_llm_call", lambda row: None)
-    return fake
+    return FakeDB().install(monkeypatch)
 
 
 # ------------------------------------------------------------------ fake LLM
@@ -151,7 +111,30 @@ class FakeLLM:
             "verify_grounding": all_supported,
             "translate": translated,
             "b0_generate": "TITLE: Pretty pot\nDESCRIPTION: A lovely clay pot from Jaipur.\nTAGS: pot, decor",
+            # negotiation (tests usually override analyze_message / draft_reply)
+            "analyze_message": lambda p, s, i: buyer_analysis("general"),
+            "draft_reply": lambda p, s, i: drafts("Thank you for your message!"),
+            "n0_respond": lambda p, s, i: n0_output("general", "Thank you!"),
+            "translate_reply": lambda p, s, i: "[translated] " + p.strip().splitlines()[-1],
         }
+        # Tool rounds the fake agent requests, in order; the loop stops early like the
+        # real one (stop_when / no calls).
+        self.tool_script: list[list[tuple[str, dict]]] = [
+            [("get_conversation_state", {}), ("pricing_policy", {})],
+        ]
+
+    def run_tool_agent(self, prompt, tools, *, node, variant=None, max_steps=3, stop_when=None):
+        by_name = {t.name: t for t in tools}
+        executed: list[llm.ToolCall] = []
+        for step, requested in enumerate(self.tool_script[:max_steps]):
+            self.calls.append({"node": node, "variant": variant, "prompt": prompt, "images": None})
+            if not requested:
+                break
+            for name, args in requested:
+                executed.append(llm.ToolCall(name, args, llm._run_tool(by_name.get(name), name, args)))
+            if stop_when is not None and stop_when(executed):
+                break
+        return executed
 
     def _run(self, node: str, prompt: str, schema: Any, images: Any, variant: str | None) -> Any:
         self.calls.append({"node": node, "variant": variant, "prompt": prompt, "images": images})
@@ -181,7 +164,35 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch) -> FakeLLM:
     fake = FakeLLM()
     monkeypatch.setattr(llm, "generate_json", fake.generate_json)
     monkeypatch.setattr(llm, "generate_text", fake.generate_text)
+    monkeypatch.setattr(llm, "run_tool_agent", fake.run_tool_agent)
     return fake
+
+
+# ------------------------------------------------------------ negotiation fakes
+
+
+def buyer_analysis(intent: str, offered: float | None = None, qty: int | None = None,
+                   lang: str = "en", translated: str = "(translated)", color: str | None = None):
+    from app.schemas import BuyerAnalysis, Slots
+
+    return BuyerAnalysis(detected_lang=lang, translated_for_seller=translated, intent=intent,
+                         slots=Slots(offered_price=offered, qty=qty, color=color))
+
+
+def drafts(buyer: str, seller: str | None = None, second: str | None = None):
+    from app.schemas import DraftOption, DraftOutput
+
+    return DraftOutput(options=[
+        DraftOption(buyer_lang_text=buyer, seller_lang_text=seller or buyer),
+        DraftOption(buyer_lang_text=second or buyer, seller_lang_text=second or seller or buyer),
+    ])
+
+
+def n0_output(intent: str, reply: str, offered: float | None = None, lang: str = "en"):
+    from app.schemas import N0Output
+
+    a = buyer_analysis(intent, offered, lang=lang)
+    return N0Output(**a.model_dump(), options=drafts(reply).options)
 
 
 # ------------------------------------------------------------------ helpers

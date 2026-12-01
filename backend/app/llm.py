@@ -20,14 +20,14 @@ import re
 import time
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Callable, TypeVar
+from typing import Any, Callable, TypeVar
 
 import httpx
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
 
-from app import db
+from app import db, fake_llm, limits
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,9 @@ def generate_text(
     variant: str | None = None,
 ) -> str:
     """Plain-text generation. Returns the model's text."""
-    return _call(prompt, images, node=node, variant=variant, config=None, parse=_parse_text)
+    if _fake_mode():
+        return _fake(node, variant, lambda: fake_llm.generate_text(prompt, images, node))
+    return _call(_contents(prompt, images), node=node, variant=variant, config=None, parse=_parse_text)
 
 
 def generate_json(
@@ -97,13 +99,14 @@ def generate_json(
 ) -> M:
     """Structured generation. Gemini is constrained to `schema`'s JSON schema and the
     result is validated with Pydantic; invalid JSON counts as a failed attempt."""
+    if _fake_mode():
+        return _fake(node, variant, lambda: fake_llm.generate_json(prompt, schema, images, node))
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_json_schema=schema.model_json_schema(),
     )
     return _call(
-        prompt,
-        images,
+        _contents(prompt, images),
         node=node,
         variant=variant,
         config=config,
@@ -111,7 +114,125 @@ def generate_json(
     )
 
 
+# ---------------------------------------------------------------- tool agent
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A function the model may call. `parameters` is the JSON schema of its arguments;
+    `fn` receives them as keyword arguments and returns a JSON-able dict."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    fn: Callable[..., dict[str, Any]]
+
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+    result: dict[str, Any]
+
+
+def run_tool_agent(
+    prompt: str,
+    tools: list[Tool],
+    *,
+    node: str,
+    variant: str | None = None,
+    max_steps: int = 3,
+    stop_when: Callable[[list[ToolCall]], bool] | None = None,
+) -> list[ToolCall]:
+    """Gemini function calling, executed by us (automatic calling disabled).
+
+    Each step is ONE model call (logged as one llm_calls row). The model may request
+    several tools in one step; we run them and send the results back. The loop ends when
+    the model requests no more tools, `stop_when(calls)` is true, or after `max_steps`.
+    Returns every executed call with its result. Tool errors are returned to the model
+    as {"error": ...} instead of raising.
+    """
+    by_name = {t.name: t for t in tools}
+    if _fake_mode():  # one fake round asking for state + pricing
+        requests = fake_llm.tool_requests(list(by_name))
+        return _fake(node, variant, lambda: [
+            ToolCall(name, args, _run_tool(by_name[name], name, args)) for name, args in requests])
+    config = types.GenerateContentConfig(
+        tools=[types.Tool(function_declarations=[
+            types.FunctionDeclaration(name=t.name, description=t.description,
+                                      parameters_json_schema=t.parameters)
+            for t in tools
+        ])],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    contents: list[Any] = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
+    executed: list[ToolCall] = []
+
+    for _ in range(max_steps):
+        resp = _call(contents, node=node, variant=variant, config=config, parse=_parse_tool_turn)
+        requested = resp.function_calls or []
+        if not requested:
+            break
+        # Keep the model's turn as-is (it carries Gemini's thought signatures).
+        contents.append(resp.candidates[0].content)
+        parts = []
+        for fc in requested:
+            args = dict(fc.args or {})
+            result = _run_tool(by_name.get(fc.name or ""), fc.name or "", args)
+            executed.append(ToolCall(fc.name or "", args, result))
+            parts.append(types.Part(function_response=types.FunctionResponse(
+                id=fc.id, name=fc.name, response=result)))
+        contents.append(types.Content(role="user", parts=parts))
+        if stop_when is not None and stop_when(executed):
+            break
+    return executed
+
+
+def _run_tool(tool: Tool | None, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if tool is None:
+        return {"error": f"unknown tool '{name}'"}
+    try:
+        return tool.fn(**args)
+    except Exception as e:  # noqa: BLE001 - the model gets the error message back
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _parse_tool_turn(resp: types.GenerateContentResponse) -> types.GenerateContentResponse:
+    if not resp.candidates or resp.candidates[0].content is None:
+        raise ValueError("empty response from model")
+    return resp
+
+
+# ---------------------------------------------------------------- fake mode
+
+
+def _fake_mode() -> bool:
+    return get_settings().LLM_MODE == "fake"
+
+
+def _fake(node: str, variant: str | None, produce: Callable[[], T]) -> T:
+    """LLM_MODE=fake: deterministic output, a short delay like a real call, and an
+    llm_calls row with model='fake' (never mixed into experiment data)."""
+    start = time.perf_counter()
+    _sleep(get_settings().FAKE_DELAY_S)
+    try:
+        result = produce()
+    except Exception as e:  # noqa: BLE001
+        _log_call(node, variant, fake_llm.FAKE_MODEL, start, _Usage(), ok=False, error=repr(e))
+        raise LLMError(f"fake LLM call '{node}' failed: {e!r}") from e
+    _log_call(node, variant, fake_llm.FAKE_MODEL, start, _Usage(), ok=True, error=None)
+    return result
+
+
 # ---------------------------------------------------------------- internals
+
+
+def _contents(prompt: str, images: list[ImageInput] | None) -> list[Any]:
+    parts: list[Any] = [
+        types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images or []
+    ]
+    parts.append(prompt)
+    return parts
 
 
 @dataclass
@@ -121,8 +242,7 @@ class _Usage:
 
 
 def _call(
-    prompt: str,
-    images: list[ImageInput] | None,
+    contents: list[Any],
     *,
     node: str,
     variant: str | None,
@@ -130,11 +250,9 @@ def _call(
     parse: Callable[[types.GenerateContentResponse], T],
 ) -> T:
     s = get_settings()
-    contents: list[types.Part | str] = [
-        types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images or []
-    ]
-    contents.append(prompt)
-
+    # Daily cap on live calls: raises DailyLimitError (-> HTTP 503) before touching Gemini.
+    limits.daily_budget.check()
+    limits.daily_budget.record()  # this call will write one llm_calls row
     start = time.perf_counter()
     usage = _Usage()  # summed over every attempt (failed attempts still cost tokens)
 
@@ -169,7 +287,7 @@ def _call(
 
 def _attempts(
     model: str,
-    contents: list[types.Part | str],
+    contents: list[Any],
     config: types.GenerateContentConfig | None,
     parse: Callable[[types.GenerateContentResponse], T],
     usage: _Usage,

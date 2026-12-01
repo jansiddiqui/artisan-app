@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from app import db
-from app.schemas import Product, ProductUpdate
+from app.schemas import Product, ProductUpdate, PublicProduct
 
 router = APIRouter(tags=["products"])
 
@@ -17,14 +17,20 @@ def _get_or_404(product_id: UUID) -> dict:
     return product
 
 
-@router.get("/products", response_model=list[Product])
-def list_published() -> list[Product]:
-    return [Product.model_validate(p) for p in db.list_products(status="published")]
+# ---- buyer-facing: never expose floor price / max discount
 
 
-@router.get("/products/{product_id}", response_model=Product)
-def get_product(product_id: UUID) -> Product:
-    return Product.model_validate(_get_or_404(product_id))
+@router.get("/products", response_model=list[PublicProduct])
+def list_published() -> list[PublicProduct]:
+    return [PublicProduct.model_validate(p) for p in db.list_products(status="published")]
+
+
+@router.get("/products/{product_id}", response_model=PublicProduct)
+def get_product(product_id: UUID) -> PublicProduct:
+    return PublicProduct.model_validate(_get_or_404(product_id))
+
+
+# ---- seller-facing (MVP: no auth yet, ids act as the "login")
 
 
 @router.get("/sellers/{seller_id}/products", response_model=list[Product])
@@ -33,6 +39,15 @@ def list_seller_products(seller_id: UUID) -> list[Product]:
     if db.get_user(str(seller_id)) is None:
         raise HTTPException(404, "seller not found")
     return [Product.model_validate(p) for p in db.list_products(seller_id=str(seller_id))]
+
+
+@router.get("/sellers/{seller_id}/products/{product_id}", response_model=Product)
+def get_seller_product(seller_id: UUID, product_id: UUID) -> Product:
+    """Full product (with pricing, artisan answers and verification) for its seller."""
+    product = _get_or_404(product_id)
+    if product["seller_id"] != str(seller_id):
+        raise HTTPException(404, "product not found")
+    return Product.model_validate(product)
 
 
 @router.put("/products/{product_id}", response_model=Product)

@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+/* Terracotta brand colours: bg-clay-600 etc. */
+@theme {
+  --color-clay-50: #fdf6f1;
+  --color-clay-100: #f9e6d8;
+  --color-clay-200: #f1c9ad;
+  --color-clay-300: #e6a37b;
+  --color-clay-500: #cc6a3a;
+  --color-clay-600: #b4532a;
+  --color-clay-700: #933f20;
+  --color-clay-800: #74331d;
+  --color-cream: #fbf6ee;
+}
+
+html, body {
+  background: var(--color-cream);
+  color: #1c1917;
+  font-size: 17px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: system-ui, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gurmukhi", sans-serif;
+}

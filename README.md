@@ -5,13 +5,13 @@ A mobile-first web app (PWA) that helps small Indian artisans sell online:
 1. **Photo → product listing**: AI extracts visible attributes from a photo, asks the artisan for facts the photo can't show, and writes a grounded listing in English, Hindi and Punjabi.
 2. **Buyer ↔ artisan negotiation assistant**: AI translates buyer messages and drafts replies, while a deterministic pricing engine enforces the artisan's price floor. Nothing is sent without the artisan's approval.
 
-Stack: FastAPI + LangGraph + Gemini (`google-genai`) + Supabase on the backend; React + Vite PWA on the frontend (`web/`, coming in a later phase). See [CLAUDE.md](CLAUDE.md) for the full spec.
+Stack: FastAPI + LangGraph + Gemini (`google-genai`) + Supabase on the backend; React + Vite + TypeScript + Tailwind installable PWA ("Kaarigar Connect") in `web/`. See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Repo layout
 
 ```
 backend/    FastAPI app (app/), tests (tests/), requirements.txt
-web/        React + Vite PWA (later phase)
+web/        React + Vite PWA (src/), Playwright test (e2e/), screenshots/
 eval/       experiment scripts and results (later phase)
 supabase/   schema.sql (tables + storage bucket)
 ```
@@ -101,6 +101,12 @@ pytest -m live
 
 This runs the live end-to-end catalog test.
 
+```powershell
+python scripts\try_negotiation.py
+```
+
+This runs a 5-turn English/Hinglish/Hindi/Punjabi negotiation (including a prompt-injection message) through the `n0`, `n1` and `n2` variants and prints the drafts, the pricing decision and the guard result side by side. It defaults to `--fake` (scripted fake LLM, in-memory DB, no quota used). Add `--live` to use real Gemini + Supabase (about 35-40 Gemini calls for all three variants; it creates test users, a product and conversations).
+
 ### Gemini model settings (`backend/.env`)
 
 - `GEMINI_MODEL`: the main model.
@@ -108,6 +114,143 @@ This runs the live end-to-end catalog test.
 - `ALLOW_FALLBACK=false`: **set this for every experiment run** so all results come from one model.
 - `GEMINI_TIMEOUT_S`: per-attempt timeout (default 60).
 
+## Run the web app with the backend (Windows PowerShell)
+
+You need Node.js 20.19 or newer. Use **two PowerShell windows**.
+
+**Window 1: backend in fake-AI mode.** Fake mode makes no Gemini calls, so UI work costs no quota. Supabase is still used. From `backend`, with the venv activated:
+
+```powershell
+$env:LLM_MODE = "fake"; uvicorn app.main:app --reload
+```
+
+Leave out `$env:LLM_MODE = "fake";` (or open a fresh window) to use real Gemini. Fake replies are clearly marked (for example `[fake translation → en]`, `[हिन्दी] …`) and every fake call is logged in `llm_calls` with `model = 'fake'`, so it can never be mixed into experiment data.
+
+**Window 2: frontend.** From `web`, the first time only:
+
+```powershell
+npm install
+```
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Then start the dev server:
+
+```powershell
+npm run dev
+```
+
+Open <http://localhost:5173>. Phone-sized layout: in the browser press F12, then Ctrl+Shift+M. For a demo on one device: create a seller, then use **Settings → Add another user** to create a buyer, and switch between them in **Settings**.
+
+To open it on your phone (same Wi-Fi), run `npm run dev -- --host`, set `VITE_API_URL` in `web/.env` to `http://<your-PC-IP>:8000`, start the backend with `--host 0.0.0.0`, and add `http://<your-PC-IP>:5173` to `CORS_ORIGINS` in `backend/.env`.
+
+### Build and end-to-end test
+
+```powershell
+npm run build
+```
+
+This type-checks and builds the PWA into `web/dist`.
+
+```powershell
+npm run test:e2e
+```
+
+This starts its own backend (fake AI, port 8001) and frontend (port 5174) and drives Microsoft Edge through: seller onboarding → add product → publish → buyer onboarding → offer → seller approves → buyer sees the reply → mock order. Screenshots are saved to `web/screenshots/`. Stop any server already using ports 8001/5174 first. The test creates real rows in your Supabase project; its users are named `E2E-…` so they can be cleaned up (see below).
+
+```powershell
+npm run test:pwa
+```
+
+This checks the **production build**: the service worker registers, the manifest and icons load, the app shell works offline, no API response is ever cached, and the "Waking up the server" banner appears when the backend is asleep.
+
+### Removing test data
+
+From `backend` with the venv activated, first a dry run (shows what would be deleted, deletes nothing):
+
+```powershell
+python scripts\cleanup_test_data.py
+```
+
+Then really delete:
+
+```powershell
+python scripts\cleanup_test_data.py --yes
+```
+
+It only touches users whose names match the test patterns (`E2E-…`, `try_catalog script`, `try_negotiation seller (…)`, `buyer n0/n1/n2`, `Live Test`, and old e2e names like `Asha 123456`). Deleting a user also deletes their products, conversations, messages, orders and product photos.
+
+## Deployment
+
+The backend goes on **Render** (free web service) and the frontend on **Vercel** (free). Both deploy from GitHub, so push the repository to GitHub first. Supabase stays as it is; make sure `supabase/schema.sql` has been run.
+
+> **Keys:** `GEMINI_API_KEY` and `SUPABASE_SERVICE_KEY` go **only** into Render. Never put them into Vercel: every `VITE_…` variable is built into the JavaScript that anyone can download.
+
+### 1. Backend on Render
+
+1. Go to <https://dashboard.render.com>, sign in with GitHub.
+2. Click **New +** → **Web Service** → choose your repository (click **Configure account** if it is not listed).
+3. Fill in:
+   - **Name:** `kaarigar-api` (your URL becomes `https://kaarigar-api.onrender.com`; if the name is taken, Render adds a suffix, so use the URL it shows you)
+   - **Region:** Singapore
+   - **Branch:** `main`
+   - **Root Directory:** `backend`
+   - **Runtime / Language:** Python 3
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+   - **Instance Type:** Free
+4. Under **Environment Variables**, add every variable from the table below (for `CORS_ORIGINS` use `http://localhost:5173` for now; you change it after step 2).
+5. Open **Advanced** and set **Health Check Path** to `/health`.
+6. Click **Create Web Service** and wait until the log says **Live** (the first build takes a few minutes).
+7. Open `https://<your-service>.onrender.com/health`. It must show `{"status":"ok"}`.
+
+(Alternative: **New + → Blueprint** with this repository reads [`render.yaml`](render.yaml), which has the same settings; you still type the secret values.)
+
+| Variable | Value |
+|---|---|
+| `PYTHON_VERSION` | `3.12.6` |
+| `LLM_MODE` | `live` |
+| `GEMINI_API_KEY` | your Gemini key (secret) |
+| `GEMINI_MODEL` | `gemini-3-flash-preview` |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash` |
+| `ALLOW_FALLBACK` | `true` |
+| `GEMINI_TIMEOUT_S` | `60` |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_SERVICE_KEY` | Supabase **service_role** key (secret) |
+| `CORS_ORIGINS` | your Vercel URL, e.g. `https://kaarigar-connect.vercel.app` (comma-separated if several) |
+| `CORS_ORIGIN_REGEX` | optional, for Vercel preview links: `^https://kaarigar-connect-[a-z0-9-]+\.vercel\.app$` |
+| `DAILY_LLM_CALL_LIMIT` | `300` (live Gemini calls per day, all users together; resets at midnight IST) |
+| `AI_RATE_LIMIT_PER_MIN` | `10` (AI requests per minute per IP) |
+| `MAX_UPLOAD_MB` | `8` |
+| `TRUST_PROXY_HEADERS` | `true` (Render is behind a proxy; needed for per-IP limits) |
+
+### 2. Frontend on Vercel
+
+1. Go to <https://vercel.com/new>, sign in with GitHub, and **Import** your repository.
+2. **Root Directory:** click **Edit** and choose `web`. The **Framework Preset** should say **Vite**. Leave the build settings alone ([`web/vercel.json`](web/vercel.json) sets them).
+3. Open **Environment Variables** and add `VITE_API_URL` = `https://<your-service>.onrender.com` (no slash at the end).
+4. Click **Deploy**. When it finishes, copy your URL (for example `https://kaarigar-connect.vercel.app`).
+5. Back in Render: your service → **Environment** → set `CORS_ORIGINS` to that Vercel URL → **Save Changes** (Render redeploys automatically).
+6. Open the Vercel URL. Create a seller, add a product, and refresh on a page like `/seller/inbox`: it must not show a 404.
+
+`VITE_API_URL` is baked in at build time: if you change it, redeploy on Vercel (**Deployments** → **⋯** → **Redeploy**).
+
+### Free-tier behaviour
+
+- Render's free service **sleeps after 15 minutes** without requests. The next visitor sees "Waking up the server, this can take up to a minute…" and the app continues by itself once the server is up.
+- When the daily AI limit is reached, AI features answer "Daily AI limit reached, please try again tomorrow" until midnight India time. Browsing, chats and approving unedited replies keep working. Fake-mode calls never count.
+- More than 10 AI requests per minute from one network get "Too many requests, wait a minute".
+
+### Install the app on Android
+
+1. Open the Vercel URL in **Chrome** on the phone.
+2. Tap the **⋮** menu → **Add to Home screen** (on some phones: **Install app**) → **Install**.
+3. Start Kaarigar Connect from the home screen icon: it opens full screen, like a normal app.
+
+On iPhone: open the URL in **Safari** → **Share** → **Add to Home Screen**.
+
 ## Security
 
-Real keys live only in `backend/.env`, which is git-ignored. Never commit it.
+Real keys live only in `backend/.env` (local) and in the Render dashboard (deployed). `.env` is git-ignored. Never commit it.

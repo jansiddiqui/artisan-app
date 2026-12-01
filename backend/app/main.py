@@ -5,11 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.limits import DAILY_LIMIT_MESSAGE, DailyLimitError
 from app.llm import LLMError
 from app.routers import ALL_ROUTERS
 from app.schemas import HealthResponse
 
-app = FastAPI(title="Artisan Market Linkage API", version="0.2.0")
+app = FastAPI(title="Artisan Market Linkage API", version="0.3.0")
 
 
 @app.exception_handler(LLMError)
@@ -17,10 +18,19 @@ def llm_error_handler(request: Request, exc: LLMError) -> JSONResponse:
     """Gemini failed after all retries (and fallback): upstream error, not our bug."""
     return JSONResponse(status_code=502, content={"detail": f"AI service failed: {exc}"})
 
+
+@app.exception_handler(DailyLimitError)
+def daily_limit_handler(request: Request, exc: DailyLimitError) -> JSONResponse:
+    """The day's live Gemini budget is used up; no Gemini call was made."""
+    return JSONResponse(status_code=503, content={"detail": DAILY_LIMIT_MESSAGE})
+
+
+_settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=get_settings().cors_origins_list,
-    allow_credentials=True,
+    allow_origins=_settings.cors_origins_list,              # e.g. https://kaarigar.vercel.app
+    allow_origin_regex=_settings.CORS_ORIGIN_REGEX or None,  # e.g. Vercel preview URLs
+    allow_credentials=False,  # no cookies: the app sends ids, not sessions
     allow_methods=["*"],
     allow_headers=["*"],
 )
