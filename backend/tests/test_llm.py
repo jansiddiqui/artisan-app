@@ -3,11 +3,19 @@
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from google.genai import errors
 from pydantic import BaseModel
 
 from app import llm
+from app.config import Settings
+
+OVERLOADED = {"error": {"message": "high demand"}}
+
+
+def overloaded() -> errors.ServerError:
+    return errors.ServerError(503, OVERLOADED)
 
 
 class Color(BaseModel):
@@ -41,6 +49,12 @@ def fake(monkeypatch: pytest.MonkeyPatch):
         holder["m"] = FakeModels(outputs)
         return holder["m"]
 
+    # Fixed settings, independent of the developer's backend/.env.
+    settings = Settings(_env_file=None, GEMINI_API_KEY="test", GEMINI_MODEL="main-model",
+                        GEMINI_FALLBACK_MODEL="fallback-model", ALLOW_FALLBACK=True)
+    install.settings = settings  # type: ignore[attr-defined]  (tests may tweak it)
+
+    monkeypatch.setattr(llm, "get_settings", lambda: settings)
     monkeypatch.setattr(llm, "get_client", lambda: SimpleNamespace(models=holder["m"]))
     monkeypatch.setattr(llm.db, "log_llm_call", logged.append)
     monkeypatch.setattr(llm, "_sleep", lambda s: None)
@@ -94,6 +108,23 @@ def test_client_error_is_not_retried(fake) -> None:
     assert len(models.calls) == 1
 
 
+def test_daily_quota_429_is_not_retried(fake) -> None:
+    install, _ = fake
+    quota = errors.ClientError(429, {"error": {"message": "quota", "details": [
+        {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}})
+    models = install([quota])
+    with pytest.raises(llm.LLMError):
+        llm.generate_text("hi", node="test")
+    assert len(models.calls) == 1
+
+
+def test_per_minute_429_is_retried(fake) -> None:
+    install, _ = fake
+    models = install([errors.ClientError(429, {"error": {"message": "slow down"}}), "ok"])
+    assert llm.generate_text("hi", node="test") == "ok"
+    assert len(models.calls) == 2
+
+
 def test_logging_failure_does_not_break_call(fake, monkeypatch: pytest.MonkeyPatch) -> None:
     install, _ = fake
     install(["still works"])
@@ -103,3 +134,72 @@ def test_logging_failure_does_not_break_call(fake, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(llm.db, "log_llm_call", broken_logger)
     assert llm.generate_text("hi", node="test") == "still works"
+
+
+# ------------------------------------------------------------------ fallback
+
+
+def test_fallback_used_once_after_503s(fake) -> None:
+    install, logged = fake
+    models = install([overloaded(), overloaded(), overloaded(), "from fallback"])
+    assert llm.generate_text("hi", node="test") == "from fallback"
+    assert [c["model"] for c in models.calls] == ["main-model"] * 3 + ["fallback-model"]
+    row = logged[0]
+    assert len(logged) == 1 and row["ok"] is True
+    assert row["model"] == "fallback-model"  # the model actually used
+    assert "fallback from main-model" in row["error"]
+
+
+def test_fallback_after_timeouts(fake) -> None:
+    install, logged = fake
+    models = install([httpx.ReadTimeout("slow")] * 3 + ["ok"])
+    assert llm.generate_text("hi", node="test") == "ok"
+    assert models.calls[-1]["model"] == "fallback-model"
+
+
+def test_fallback_is_tried_only_once(fake) -> None:
+    install, logged = fake
+    models = install([overloaded()] * 4)
+    with pytest.raises(llm.LLMError):
+        llm.generate_text("hi", node="test")
+    assert len(models.calls) == 4
+    assert logged[0]["ok"] is False and logged[0]["model"] == "fallback-model"
+
+
+def test_no_fallback_when_disabled(fake) -> None:
+    install, logged = fake
+    install.settings.ALLOW_FALLBACK = False
+    models = install([overloaded()] * 3)
+    with pytest.raises(llm.LLMError):
+        llm.generate_text("hi", node="test")
+    assert {c["model"] for c in models.calls} == {"main-model"}
+    assert logged[0]["model"] == "main-model"
+
+
+def test_no_fallback_for_invalid_json(fake) -> None:
+    install, _ = fake
+    models = install(["bad", "bad", "bad"])
+    with pytest.raises(llm.LLMError):
+        llm.generate_json("color?", Color, node="test")
+    assert len(models.calls) == 3  # bad output is not an "overloaded" error
+
+
+def test_client_has_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(_env_file=None, GEMINI_API_KEY="test", GEMINI_TIMEOUT_S=60)
+    monkeypatch.setattr(llm, "get_settings", lambda: settings)
+    llm.get_client.cache_clear()
+    try:
+        client = llm.get_client()
+        assert client._api_client._http_options.timeout == 60_000  # milliseconds
+        assert client._api_client._http_options.api_version == "v1beta"
+    finally:
+        llm.get_client.cache_clear()
+
+
+def test_httpx2_timeout_triggers_fallback(fake) -> None:
+    import httpx2  # what google-genai uses for requests
+
+    install, _ = fake
+    models = install([httpx2.ReadTimeout("slow")] * 3 + ["ok"])
+    assert llm.generate_text("hi", node="test") == "ok"
+    assert models.calls[-1]["model"] == "fallback-model"

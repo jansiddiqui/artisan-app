@@ -79,6 +79,35 @@ pytest
 
 Unit tests never call Gemini or Supabase, so they pass without real keys. Tests marked `@pytest.mark.live` (added in later phases) are skipped by default. Run them with `pytest -m live`.
 
+## Live checks and the catalog demo
+
+With real keys in `backend/.env`, run from `backend` with the venv activated:
+
+```powershell
+python scripts\smoke_check.py
+```
+
+This checks Gemini, the `llm_calls` table and the image bucket (expect `3/3 checks passed`).
+
+```powershell
+python scripts\try_catalog.py
+```
+
+This runs analyze + generate with the `b0`, `b1` and `full` variants on `scripts\sample.jpg` and prints a comparison table. Pass your own photo path as the first argument. Each run creates draft products in Supabase.
+
+```powershell
+pytest -m live
+```
+
+This runs the live end-to-end catalog test.
+
+### Gemini model settings (`backend/.env`)
+
+- `GEMINI_MODEL`: the main model.
+- `GEMINI_FALLBACK_MODEL`: tried once if the main model fails all 3 attempts with 503/504 or a timeout. Each `llm_calls` row records the model actually used.
+- `ALLOW_FALLBACK=false`: **set this for every experiment run** so all results come from one model.
+- `GEMINI_TIMEOUT_S`: per-attempt timeout (default 60).
+
 ## Security
 
 Real keys live only in `backend/.env`, which is git-ignored. Never commit it.

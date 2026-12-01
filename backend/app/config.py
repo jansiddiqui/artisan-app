@@ -17,7 +17,13 @@ class Settings(BaseSettings):
     # Empty defaults so the app (and tests) can start without real keys.
     # Code that actually needs a key checks for it at call time.
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_MODEL: str = "gemini-3-flash-preview"
+    # Tried once if GEMINI_MODEL fails all retries with 503/timeout ("" disables).
+    GEMINI_FALLBACK_MODEL: str = "gemini-3.5-flash"
+    # Eval scripts set ALLOW_FALLBACK=false so each experiment uses one single model.
+    ALLOW_FALLBACK: bool = True
+    # Per-attempt timeout for a Gemini request.
+    GEMINI_TIMEOUT_S: float = 60.0
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
     CORS_ORIGINS: str = "http://localhost:5173"

@@ -3,8 +3,12 @@
 Features:
   - text or structured JSON output (validated against a Pydantic model)
   - optional image input (bytes + mime type)
+  - per-attempt timeout (GEMINI_TIMEOUT_S, default 60 s)
   - up to 3 attempts with exponential backoff on API errors / invalid JSON
-  - one row per call in the `llm_calls` table (latency, tokens, ok, error);
+  - optional fallback: if the main model fails all attempts with 503/timeout,
+    GEMINI_FALLBACK_MODEL is tried once (only when ALLOW_FALLBACK is true;
+    eval scripts set it to false so all results come from one model)
+  - one row per call in `llm_calls` (model actually used, latency, tokens, ok, error);
     a logging failure never breaks the actual call.
 
 SDK usage follows the google-genai README (v3.6.1):
@@ -18,6 +22,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, TypeVar
 
+import httpx
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
@@ -31,6 +36,9 @@ MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = 1.0  # waits 1s, then 2s between attempts
 # Client errors (4xx) are not retried, except timeouts and rate limits.
 RETRYABLE_CLIENT_CODES = {408, 429}
+# Server errors that mean "model overloaded / too slow": these trigger the fallback model.
+FALLBACK_SERVER_CODES = {503, 504}
+GEMINI_API_VERSION = "v1beta"
 
 T = TypeVar("T")
 M = TypeVar("M", bound=BaseModel)
@@ -48,16 +56,24 @@ class ImageInput:
 
 
 class LLMError(RuntimeError):
-    """Raised when all attempts fail."""
+    """Raised when all attempts (and the fallback, if any) fail."""
 
 
 @lru_cache
 def get_client() -> genai.Client:
-    """Create the Gemini client once."""
-    key = get_settings().GEMINI_API_KEY
-    if not key:
+    """Create the Gemini client once, with a per-request timeout."""
+    s = get_settings()
+    if not s.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not set in backend/.env")
-    return genai.Client(api_key=key)
+    return genai.Client(
+        api_key=s.GEMINI_API_KEY,
+        http_options=types.HttpOptions(
+            timeout=int(s.GEMINI_TIMEOUT_S * 1000),  # milliseconds
+            # SDK 3.x defaults to "v1", which does not serve preview models
+            # (e.g. gemini-3-flash-preview returns 404 there). v1beta serves all models.
+            api_version=GEMINI_API_VERSION,
+        ),
+    )
 
 
 def generate_text(
@@ -98,6 +114,12 @@ def generate_json(
 # ---------------------------------------------------------------- internals
 
 
+@dataclass
+class _Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 def _call(
     prompt: str,
     images: list[ImageInput] | None,
@@ -107,53 +129,100 @@ def _call(
     config: types.GenerateContentConfig | None,
     parse: Callable[[types.GenerateContentResponse], T],
 ) -> T:
-    model = get_settings().GEMINI_MODEL
+    s = get_settings()
     contents: list[types.Part | str] = [
         types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images or []
     ]
     contents.append(prompt)
 
     start = time.perf_counter()
-    input_tokens = output_tokens = 0
-    last_error: Exception | None = None
+    usage = _Usage()  # summed over every attempt (failed attempts still cost tokens)
 
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    # 1) main model, up to MAX_ATTEMPTS
+    model = s.GEMINI_MODEL
+    result, error = _attempts(model, contents, config, parse, usage, MAX_ATTEMPTS, node)
+    note = None
+
+    # 2) fallback model, once, only for "overloaded/slow" failures
+    fallback = s.GEMINI_FALLBACK_MODEL
+    if (
+        error is not None
+        and s.ALLOW_FALLBACK
+        and fallback
+        and fallback != model
+        and _should_fallback(error)
+    ):
+        logger.warning("LLM %s: %s failed (%r); trying fallback %s", node, model, error, fallback)
+        note = f"fallback from {model}: {error!r}"
+        model = fallback
+        result, error = _attempts(model, contents, config, parse, usage, 1, node)
+
+    if error is None:
+        # On success via fallback, `error` records why the main model was skipped.
+        _log_call(node, variant, model, start, usage, ok=True, error=note)
+        return result  # type: ignore[return-value]
+
+    full_error = f"{note}; then {error!r}" if note else repr(error)
+    _log_call(node, variant, model, start, usage, ok=False, error=full_error)
+    raise LLMError(f"LLM call '{node}' failed: {full_error}") from error
+
+
+def _attempts(
+    model: str,
+    contents: list[types.Part | str],
+    config: types.GenerateContentConfig | None,
+    parse: Callable[[types.GenerateContentResponse], T],
+    usage: _Usage,
+    max_attempts: int,
+    node: str,
+) -> tuple[T | None, Exception | None]:
+    """Try `model` up to `max_attempts` times. Returns (result, None) or (None, last_error)."""
+    last_error: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
         try:
             resp = get_client().models.generate_content(
                 model=model, contents=contents, config=config
             )
-            # Count tokens for every attempt (failed attempts still cost tokens).
-            usage = resp.usage_metadata
-            if usage is not None:
-                input_tokens += usage.prompt_token_count or 0
+            meta = resp.usage_metadata
+            if meta is not None:
+                usage.input_tokens += meta.prompt_token_count or 0
                 # Thinking tokens are billed as output, so include them.
-                output_tokens += (usage.candidates_token_count or 0) + (
-                    usage.thoughts_token_count or 0
+                usage.output_tokens += (meta.candidates_token_count or 0) + (
+                    meta.thoughts_token_count or 0
                 )
-            result = parse(resp)
-        except Exception as e:  # noqa: BLE001 - we classify below
+            return parse(resp), None
+        except Exception as e:  # noqa: BLE001 - classified below
             last_error = e
-            logger.warning("LLM %s attempt %d/%d failed: %r", node, attempt, MAX_ATTEMPTS, e)
-            if not _is_retryable(e) or attempt == MAX_ATTEMPTS:
+            logger.warning("LLM %s [%s] attempt %d/%d failed: %r", node, model, attempt, max_attempts, e)
+            if not _is_retryable(e) or attempt == max_attempts:
                 break
             _sleep(BACKOFF_SECONDS * 2 ** (attempt - 1))
-            continue
-
-        _log_call(node, variant, model, start, input_tokens, output_tokens, ok=True, error=None)
-        return result
-
-    _log_call(
-        node, variant, model, start, input_tokens, output_tokens, ok=False, error=repr(last_error)
-    )
-    raise LLMError(f"LLM call '{node}' failed: {last_error!r}") from last_error
+    return None, last_error
 
 
 def _is_retryable(e: Exception) -> bool:
     if isinstance(e, RuntimeError) and "is not set" in str(e):
         return False  # missing config: retrying won't help
     if isinstance(e, errors.ClientError):
+        if e.code == 429 and "PerDay" in str(e):
+            return False  # daily quota used up: retrying within seconds cannot succeed
         return e.code in RETRYABLE_CLIENT_CODES
-    return True  # server errors, network errors, empty/invalid JSON
+    return True  # server errors, network errors/timeouts, empty/invalid JSON
+
+
+def _should_fallback(e: Exception) -> bool:
+    """Only an overloaded or slow model justifies switching models."""
+    if isinstance(e, errors.ServerError):
+        return e.code in FALLBACK_SERVER_CODES
+    return _is_timeout(e)
+
+
+def _is_timeout(e: Exception) -> bool:
+    """The SDK may send requests with `httpx` or its fork `httpx2`; their timeout classes
+    are unrelated, so match on the class hierarchy name instead of one import."""
+    if isinstance(e, (httpx.TimeoutException, TimeoutError)):
+        return True
+    return any(cls.__name__ == "TimeoutException" for cls in type(e).__mro__)
 
 
 def _parse_text(resp: types.GenerateContentResponse) -> str:
@@ -174,8 +243,7 @@ def _log_call(
     variant: str | None,
     model: str,
     start: float,
-    input_tokens: int,
-    output_tokens: int,
+    usage: _Usage,
     *,
     ok: bool,
     error: str | None,
@@ -186,8 +254,8 @@ def _log_call(
         "variant": variant,
         "model": model,
         "latency_ms": int((time.perf_counter() - start) * 1000),
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
         "ok": ok,
         "error": error[:1000] if error else None,
     }

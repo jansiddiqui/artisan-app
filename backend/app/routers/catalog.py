@@ -1,0 +1,78 @@
+"""Catalog endpoints: photo -> draft product -> grounded listing."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+
+from app import db
+from app.catalog import graph
+from app.schemas import (
+    AnalyzeResponse,
+    ArtisanFacts,
+    Attribute,
+    GenerateResponse,
+    Listing,
+    Variant,
+    Verification,
+)
+
+router = APIRouter(prefix="/catalog", tags=["catalog"])
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
+@router.post("/analyze", response_model=AnalyzeResponse, status_code=201)
+def analyze(
+    image: UploadFile = File(..., description="Product photo (JPEG/PNG/WebP...)"),
+    seller_id: UUID = Form(...),
+    variant: Variant = Query("full"),
+) -> AnalyzeResponse:
+    seller = db.get_user(str(seller_id))
+    if seller is None:
+        raise HTTPException(404, "seller not found")
+    if seller["role"] != "seller":
+        raise HTTPException(422, "user is not a seller")
+    if not (image.content_type or "").startswith("image/"):
+        raise HTTPException(422, "upload must be an image")
+    data = image.file.read()
+    if not data:
+        raise HTTPException(422, "image file is empty")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "image is larger than 15 MB")
+
+    try:
+        product = graph.run_analyze(data, str(seller_id), variant)
+    except ValueError as e:  # not a readable image
+        raise HTTPException(422, str(e)) from e
+
+    stored = product["attributes"]
+    return AnalyzeResponse(
+        product_id=product["id"],
+        image_url=product["image_url"],
+        variant=variant,
+        attributes=[Attribute.model_validate(a) for a in stored["attributes"]],
+        questions_for_artisan=stored["questions_for_artisan"],
+    )
+
+
+@router.post("/{product_id}/generate", response_model=GenerateResponse)
+def generate(
+    product_id: UUID, facts: ArtisanFacts, variant: Variant = Query("full")
+) -> GenerateResponse:
+    product = db.get_product(str(product_id))
+    if product is None:
+        raise HTTPException(404, "product not found")
+    if product["status"] == "published":
+        raise HTTPException(409, "product is already published; edit it with PUT /products/{id}")
+    analyzed_with = (product.get("attributes") or {}).get("variant")
+    if analyzed_with == "b0" and variant != "b0":
+        raise HTTPException(
+            409, "product was analyzed with variant b0 (no attributes); analyze again with b1 or full"
+        )
+
+    updated = graph.run_generate(product, facts, variant)
+    return GenerateResponse(
+        product_id=updated["id"],
+        listing={k: Listing.model_validate(v) for k, v in updated["listing"].items()},
+        verification=Verification.model_validate(updated["verification"]),
+    )

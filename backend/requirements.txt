@@ -11,3 +11,5 @@ python-dotenv==1.2.4
 # httpx 0.29 conflicts with supabase 2.34.1; 0.28.1 is the newest compatible release.
 httpx==0.28.1
 pytest==9.2.0
+# Image resizing before upload (catalog analyze step).
+pillow==13.0.0
