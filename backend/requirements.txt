@@ -1,0 +1,13 @@
+# Pinned versions verified to install together (pip check clean) on Python 3.11/3.12.
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
+python-multipart==0.0.34
+google-genai==3.6.1
+supabase==2.34.1
+langgraph==1.2.24
+python-dotenv==1.2.4
+# httpx 0.29 conflicts with supabase 2.34.1; 0.28.1 is the newest compatible release.
+httpx==0.28.1
+pytest==9.2.0
