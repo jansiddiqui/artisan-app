@@ -77,7 +77,7 @@ export interface Order { id: string; product_id: string; buyer_id: string; qty: 
 // ------------------------------------------------------------------ errors
 
 export type ErrorKind =
-  | "ai_busy" | "daily_limit" | "rate_limited" | "too_large"
+  | "ai_busy" | "daily_limit" | "rate_limited" | "too_large" | "waking_failed"
   | "network" | "not_found" | "invalid" | "conflict" | "server";
 
 export class ApiError extends Error {
@@ -94,16 +94,26 @@ function detailText(body: unknown): string {
 }
 
 // ------------------------------------------------------------------ cold start
-// Render's free tier sleeps after ~15 idle minutes; the first request then takes up to a
-// minute. Before talking to a server that may be asleep, we poll /health and tell the UI
-// ("waking") so it can show a friendly banner instead of an error.
+// Free hosting (Voroa, Render) puts the backend to sleep after a while without requests.
+// While it starts, the host answers with its own HTML page ("Starting your app...") or
+// with no usable response at all (that page has no CORS headers, so fetch just fails).
+// Our API always answers JSON, so:
+//   - the server is "awake" ONLY when GET /health returns JSON {"status": "ok"};
+//   - HTML, a non-200 status, or a network/CORS error all mean "still waking":
+//     show the banner and try /health again every 3 s, for up to 90 s;
+//   - after 90 s the banner shows an error with a Retry button (state "failed").
+// Any API call that gets HTML (or no response) sends the app through the same wake-up
+// flow and is then retried once, instead of crashing on the HTML.
 
-export type WakeState = "unknown" | "waking" | "awake";
-const SLEEP_AFTER_MS = 14 * 60_000;
-const WAKE_TIMEOUT_MS = 100_000;
+export type WakeState = "unknown" | "waking" | "awake" | "failed";
+const SLEEP_AFTER_MS = 14 * 60_000;   // idle this long -> the server may be asleep again
+const WAKE_TIMEOUT_MS = 90_000;
+const WAKE_RETRY_MS = 3_000;
+const HEALTH_TIMEOUT_MS = 15_000;     // one /health attempt
+const BANNER_DELAY_MS = 2_500;        // a fast server never shows the banner
 let wakeState: WakeState = "unknown";
 let lastOk = 0;
-let wakePromise: Promise<void> | null = null;
+let wakePromise: Promise<boolean> | null = null;
 const wakeListeners = new Set<(s: WakeState) => void>();
 
 export function onWakeChange(fn: (s: WakeState) => void): () => void {
@@ -120,48 +130,79 @@ function setWake(s: WakeState) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function wakeServer(): Promise<void> {
+/** True only for a real JSON response (our API), never for a host's HTML page. */
+function isJson(res: Response): boolean {
+  return (res.headers.get("content-type") ?? "").toLowerCase().includes("application/json");
+}
+
+/** One /health attempt: awake only if it is JSON with status "ok". */
+async function healthOk(): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const res = await fetch(API_URL + "/health", { signal: ctrl.signal, cache: "no-store" });
+    if (!res.ok || !isJson(res)) return false;            // e.g. "Starting your app..." HTML
+    const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
+    return body?.status === "ok";
+  } catch {
+    return false;                                          // network/CORS error, timeout
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Polls /health until awake. Resolves to true if the server had to be woken up. */
+async function wakeServer(): Promise<boolean> {
   const deadline = Date.now() + WAKE_TIMEOUT_MS;
-  const slow = setTimeout(() => setWake("waking"), 2500); // only show the banner if it is slow
+  const slow = setTimeout(() => setWake("waking"), BANNER_DELAY_MS);
+  let failedTries = 0;
   try {
     for (;;) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 30_000);
-      try {
-        const res = await fetch(API_URL + "/health", { signal: ctrl.signal, cache: "no-store" });
-        if (res.ok) {
-          lastOk = Date.now();
-          setWake("awake");
-          return;
-        }
-      } catch {
-        /* still starting up (or offline): try again */
-      } finally {
-        clearTimeout(timer);
+      if (await healthOk()) {
+        lastOk = Date.now();
+        setWake("awake");
+        return failedTries > 0;
       }
+      failedTries += 1;
       setWake("waking");
-      if (Date.now() > deadline) {
-        setWake("unknown");
-        throw new ApiError("network", "server did not wake up");
+      if (Date.now() + WAKE_RETRY_MS > deadline) {
+        setWake("failed");
+        throw new ApiError("waking_failed", "server did not wake up");
       }
-      await sleep(3000);
+      await sleep(WAKE_RETRY_MS);
     }
   } finally {
     clearTimeout(slow);
   }
 }
 
-/** Resolves once the backend answers /health (shared by all callers). */
-export function ensureAwake(): Promise<void> {
-  if (wakeState === "awake" && Date.now() - lastOk < SLEEP_AFTER_MS) return Promise.resolve();
-  if (wakeState === "awake") wakeState = "unknown"; // idle long enough to have fallen asleep
+/** Resolves once GET /health answers {"status":"ok"} (one shared wake-up for all callers).
+ *  Resolves to true if the server was asleep. After a failed wake-up it rejects at once
+ *  until the user taps Retry (so polling screens don't restart the 90 s wait forever). */
+export function ensureAwake(): Promise<boolean> {
+  if (wakeState === "awake" && Date.now() - lastOk < SLEEP_AFTER_MS) return Promise.resolve(false);
+  if (wakeState === "failed") return Promise.reject(new ApiError("waking_failed", "server did not wake up"));
+  if (wakeState === "awake") wakeState = "unknown";  // idle long enough to have fallen asleep
   wakePromise ??= wakeServer().finally(() => { wakePromise = null; });
   return wakePromise;
 }
 
+/** The banner's Retry button: start a new 90 s wake-up. */
+export function retryWake(): Promise<boolean> {
+  if (wakeState === "failed") setWake("waking");
+  if (wakeState !== "awake") wakeState = "unknown";
+  return ensureAwake();
+}
+
+/** A request got HTML or no response: the server may have gone back to sleep. */
+function suspectAsleep() {
+  if (wakeState === "awake") wakeState = "unknown";
+  lastOk = 0;
+}
+
 // ------------------------------------------------------------------ request
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   await ensureAwake();
   let res: Response;
   try {
@@ -171,7 +212,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
+    // Possibly the host's start page (no CORS headers). Retry only if the server really was
+    // asleep; if it was awake, the request may have been processed, so don't send it twice.
+    if (!retried) {
+      suspectAsleep();
+      if (await ensureAwake()) return request<T>(method, path, body, true);
+    }
     throw new ApiError("network", "network error");
+  }
+  if (!isJson(res)) {
+    // HTML instead of our JSON: the host answered, our app did not see the request.
+    if (!retried) {
+      suspectAsleep();
+      await ensureAwake();
+      return request<T>(method, path, body, true);
+    }
+    throw new ApiError("waking_failed", `unexpected ${res.status} response (not JSON)`, res.status);
   }
   lastOk = Date.now();
   const data = await res.json().catch(() => null);

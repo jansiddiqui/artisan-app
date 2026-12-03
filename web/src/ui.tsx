@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { ApiError, onWakeChange, type WakeState } from "./api";
+import { ApiError, onWakeChange, retryWake, type WakeState } from "./api";
 import { useApp } from "./state";
 
 type Variant = "primary" | "secondary" | "danger" | "ghost";
@@ -83,6 +83,7 @@ export function errorText(error: unknown, t: ReturnType<typeof useApp>["t"]): st
     if (error.kind === "daily_limit") return t("err.daily_limit");
     if (error.kind === "rate_limited") return t("err.rate_limited");
     if (error.kind === "too_large") return t("add.too_big");
+    if (error.kind === "waking_failed") return t("wake.failed");
     if (error.kind === "network") return t("err.network");
     if (error.kind === "not_found") return t("err.not_found");
     return t("err.generic", { detail: error.detail });
@@ -109,11 +110,24 @@ export function LoadingSteps({ steps }: { steps: string[] }) {
   );
 }
 
-/** Shown while a sleeping Render server starts (free tier cold start). */
+/** Shown while a sleeping server starts (free-tier cold start), or with a Retry button
+ *  if it did not answer within 90 s. */
 export function WakeBanner() {
   const { t } = useApp();
   const [state, setState] = useState<WakeState>("unknown");
   useEffect(() => onWakeChange(setState), []);
+  if (state === "failed") {
+    return (
+      <div role="alert" data-testid="wake-failed"
+        className="flex items-center gap-3 bg-red-50 px-4 py-3 text-base font-semibold text-red-800 ring-1 ring-red-200">
+        <span className="flex-1">{t("wake.failed")}</span>
+        <button data-testid="wake-retry" onClick={() => { retryWake().catch(() => { /* banner shows it */ }); }}
+          className="min-h-11 shrink-0 rounded-xl bg-red-700 px-4 text-white active:bg-red-800">
+          {t("common.retry")}
+        </button>
+      </div>
+    );
+  }
   if (state !== "waking") return null;
   return (
     <div role="status" data-testid="wake-banner"

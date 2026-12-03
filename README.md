@@ -164,7 +164,10 @@ This starts its own backend (fake AI, port 8001) and frontend (port 5174) and dr
 npm run test:pwa
 ```
 
-This checks the **production build**: the service worker registers, the manifest and icons load, the app shell works offline, no API response is ever cached, and the "Waking up the server" banner appears when the backend is asleep.
+This checks the **production build**:
+- The service worker registers, the manifest and icons load, and the app shell works offline.
+- No API response is ever cached.
+- The wake-up flow works: a "Starting your app..." HTML page (with or without CORS headers) keeps the banner up until `/health` returns JSON. An API call that gets HTML is retried once. After 90 s the Retry button appears and works.
 
 ### Removing test data
 
@@ -184,11 +187,27 @@ It only touches users whose names match the test patterns (`E2E-…`, `try_catal
 
 ## Deployment
 
-The backend goes on **Render** (free web service) and the frontend on **Vercel** (free). Both deploy from GitHub, so push the repository to GitHub first. Supabase stays as it is; make sure `supabase/schema.sql` has been run.
+The backend runs on **Voroa**: <https://kaarigar-api.onvoroa.com>. The frontend runs on **Vercel** (free). **Render** is documented below as the backup backend host. Everything deploys from GitHub, so push the repository first. Supabase stays as it is; make sure `supabase/schema.sql` has been run.
 
-> **Keys:** `GEMINI_API_KEY` and `SUPABASE_SERVICE_KEY` go **only** into Render. Never put them into Vercel: every `VITE_…` variable is built into the JavaScript that anyone can download.
+> **Keys:** `GEMINI_API_KEY` and `SUPABASE_SERVICE_KEY` go **only** into the backend host (Voroa, or Render if you use the backup). Never put them into Vercel: every `VITE_…` variable is built into the JavaScript that anyone can download.
 
-### 1. Backend on Render
+### 1. Backend on Voroa (current)
+
+The service uses these settings (the same on any host):
+
+- **Repository / branch:** this repository, `main`
+- **Root directory:** `backend`
+- **Build command:** `pip install -r requirements.txt`
+- **Start command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- **Health check path:** `/health`
+- **Python version:** 3.12 (from [`backend/.python-version`](backend/.python-version))
+- **Environment variables:** every variable from the table below. `CORS_ORIGINS` must contain the Vercel URL.
+
+Check it: <https://kaarigar-api.onvoroa.com/health> must show `{"status":"ok"}`. While the service is asleep, Voroa shows an HTML "Starting your app..." page instead. The web app recognises that page, shows "Waking up the server…" and continues once `/health` returns the JSON above.
+
+### Backup: backend on Render
+
+Use this if Voroa is unavailable. Afterwards, point `VITE_API_URL` on Vercel at the Render URL and redeploy the frontend.
 
 1. Go to <https://dashboard.render.com>, sign in with GitHub.
 2. Click **New +** → **Web Service** → choose your repository (click **Configure account** if it is not listed).
@@ -208,9 +227,11 @@ The backend goes on **Render** (free web service) and the frontend on **Vercel**
 
 (Alternative: **New + → Blueprint** with this repository reads [`render.yaml`](render.yaml), which has the same settings; you still type the secret values.)
 
+**Backend environment variables** (Voroa or Render):
+
 | Variable | Value |
 |---|---|
-| `PYTHON_VERSION` | `3.12.6` |
+| `PYTHON_VERSION` | `3.12.6` (needed on Render; harmless elsewhere) |
 | `LLM_MODE` | `live` |
 | `GEMINI_API_KEY` | your Gemini key (secret) |
 | `GEMINI_MODEL` | `gemini-3-flash-preview` |
@@ -224,22 +245,22 @@ The backend goes on **Render** (free web service) and the frontend on **Vercel**
 | `DAILY_LLM_CALL_LIMIT` | `300` (live Gemini calls per day, all users together; resets at midnight IST) |
 | `AI_RATE_LIMIT_PER_MIN` | `10` (AI requests per minute per IP) |
 | `MAX_UPLOAD_MB` | `8` |
-| `TRUST_PROXY_HEADERS` | `true` (Render is behind a proxy; needed for per-IP limits) |
+| `TRUST_PROXY_HEADERS` | `true` (the host is behind a proxy; needed for per-IP limits) |
 
 ### 2. Frontend on Vercel
 
 1. Go to <https://vercel.com/new>, sign in with GitHub, and **Import** your repository.
 2. **Root Directory:** click **Edit** and choose `web`. The **Framework Preset** should say **Vite**. Leave the build settings alone ([`web/vercel.json`](web/vercel.json) sets them).
-3. Open **Environment Variables** and add `VITE_API_URL` = `https://<your-service>.onrender.com` (no slash at the end).
+3. Open **Environment Variables** and add `VITE_API_URL` = `https://kaarigar-api.onvoroa.com` (no slash at the end; with the Render backup, use the Render URL).
 4. Click **Deploy**. When it finishes, copy your URL (for example `https://kaarigar-connect.vercel.app`).
-5. Back in Render: your service → **Environment** → set `CORS_ORIGINS` to that Vercel URL → **Save Changes** (Render redeploys automatically).
+5. On the backend host (Voroa, or Render → your service → **Environment**), set `CORS_ORIGINS` to that Vercel URL and save (the backend restarts).
 6. Open the Vercel URL. Create a seller, add a product, and refresh on a page like `/seller/inbox`: it must not show a 404.
 
 `VITE_API_URL` is baked in at build time: if you change it, redeploy on Vercel (**Deployments** → **⋯** → **Redeploy**).
 
 ### Free-tier behaviour
 
-- Render's free service **sleeps after 15 minutes** without requests. The next visitor sees "Waking up the server, this can take up to a minute…" and the app continues by itself once the server is up.
+- The free backend **goes to sleep** after a while without requests (Render: 15 minutes). While it starts, the host answers with an HTML "Starting your app..." page or not at all. The app only treats the server as awake when `/health` returns JSON `{"status":"ok"}`. Until then it shows "Waking up the server, this can take up to a minute…" and checks again every 3 seconds. An API call that gets HTML instead of JSON waits for the same wake-up and is then retried once. After 90 seconds without an answer, the banner shows "The server is not answering yet" with a **Retry** button.
 - When the daily AI limit is reached, AI features answer "Daily AI limit reached, please try again tomorrow" until midnight India time. Browsing, chats and approving unedited replies keep working. Fake-mode calls never count.
 - More than 10 AI requests per minute from one network get "Too many requests, wait a minute".
 
@@ -253,4 +274,4 @@ On iPhone: open the URL in **Safari** → **Share** → **Add to Home Screen**.
 
 ## Security
 
-Real keys live only in `backend/.env` (local) and in the Render dashboard (deployed). `.env` is git-ignored. Never commit it.
+Real keys live only in `backend/.env` (local) and in the backend host's dashboard (Voroa, or Render as backup). `.env` is git-ignored. Never commit it.

@@ -26,6 +26,7 @@ const en = {
   "err.daily_limit": "Daily AI limit reached, please try again tomorrow.",
   "err.rate_limited": "Too many requests. Please wait a minute and try again.",
   "wake.banner": "Waking up the server, this can take up to a minute…",
+  "wake.failed": "The server is not answering yet. Please try again in a moment.",
   "add.too_big": "This photo is too large (max 8 MB). Please take a smaller photo.",
   "add.bad_type": "This file can't be used. Please choose a JPEG, PNG or WebP photo.",
 
@@ -198,6 +199,7 @@ const hi: Dict = {
   "err.daily_limit": "आज की AI सीमा पूरी हो गई, कृपया कल फिर कोशिश करें।",
   "err.rate_limited": "बहुत ज़्यादा अनुरोध। कृपया एक मिनट रुककर फिर कोशिश करें।",
   "wake.banner": "सर्वर चालू हो रहा है, इसमें एक मिनट तक लग सकता है…",
+  "wake.failed": "सर्वर अभी जवाब नहीं दे रहा। कृपया थोड़ी देर में फिर कोशिश करें।",
   "add.too_big": "यह फ़ोटो बहुत बड़ी है (अधिकतम 8 MB)। कृपया छोटी फ़ोटो लें।",
   "add.bad_type": "यह फ़ाइल इस्तेमाल नहीं हो सकती। कृपया JPEG, PNG या WebP फ़ोटो चुनें।",
 
@@ -367,6 +369,7 @@ const pa: Dict = {
   "err.daily_limit": "ਅੱਜ ਦੀ AI ਸੀਮਾ ਪੂਰੀ ਹੋ ਗਈ, ਕਿਰਪਾ ਕਰਕੇ ਕੱਲ੍ਹ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   "err.rate_limited": "ਬਹੁਤ ਜ਼ਿਆਦਾ ਬੇਨਤੀਆਂ। ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਮਿੰਟ ਰੁਕ ਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   "wake.banner": "ਸਰਵਰ ਚਾਲੂ ਹੋ ਰਿਹਾ ਹੈ, ਇਸ ਵਿੱਚ ਇੱਕ ਮਿੰਟ ਤੱਕ ਲੱਗ ਸਕਦਾ ਹੈ…",
+  "wake.failed": "ਸਰਵਰ ਹਾਲੇ ਜਵਾਬ ਨਹੀਂ ਦੇ ਰਿਹਾ। ਕਿਰਪਾ ਕਰਕੇ ਥੋੜ੍ਹੀ ਦੇਰ ਬਾਅਦ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   "add.too_big": "ਇਹ ਫ਼ੋਟੋ ਬਹੁਤ ਵੱਡੀ ਹੈ (ਵੱਧ ਤੋਂ ਵੱਧ 8 MB)। ਕਿਰਪਾ ਕਰਕੇ ਛੋਟੀ ਫ਼ੋਟੋ ਲਓ।",
   "add.bad_type": "ਇਹ ਫ਼ਾਈਲ ਵਰਤੀ ਨਹੀਂ ਜਾ ਸਕਦੀ। ਕਿਰਪਾ ਕਰਕੇ JPEG, PNG ਜਾਂ WebP ਫ਼ੋਟੋ ਚੁਣੋ।",
 
