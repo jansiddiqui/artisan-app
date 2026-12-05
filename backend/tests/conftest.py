@@ -17,10 +17,11 @@ from tests.fakes import FakeDB
 def _fresh_limits(monkeypatch: pytest.MonkeyPatch):
     """Every test starts with an empty rate limiter and daily budget, and the budget never
     counts rows in the real database."""
-    from app import db, limits
+    from app import db, limits, llm
 
     limits.limiter.reset()
     limits.daily_budget.reset()
+    llm._pacer.reset()
     monkeypatch.setattr(db, "count_live_llm_calls_since", lambda iso: 0)
     yield
     limits.limiter.reset()

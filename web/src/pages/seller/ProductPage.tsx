@@ -32,10 +32,11 @@ export default function ProductPage() {
     setError(null);
     try {
       await api.generate(id!, facts);
+      clearDraft(id!);  // only after success: on error the answers stay for the retry
       await load();
     } catch (e) {
       setError(e);
-      setStage("details");
+      setStage("details");  // the form comes back with every answer (saved draft)
     }
   }
 
@@ -71,7 +72,7 @@ export default function ProductPage() {
       <StepIndicator current={3} />
       <Heading title={t("facts.title")} sub={t("facts.sub")} />
       <ErrorBox error={error} />
-      <DetailsForm questions={product.attributes?.questions_for_artisan ?? []} onSubmit={generate} />
+      <DetailsForm productId={product.id} questions={product.attributes?.questions_for_artisan ?? []} onSubmit={generate} />
     </div>
   );
 }
@@ -142,16 +143,38 @@ function factKey(question: string, i: number): string {
 
 interface Tier { min_qty: string; discount_pct: string }
 
-function DetailsForm({ questions, onSubmit }: { questions: string[]; onSubmit: (f: ArtisanFacts) => void }) {
+/** In-progress answers + pricing, kept per product in sessionStorage so nothing is lost
+ *  when "Create my listing" fails or the page is refreshed. Cleared after success. */
+interface Draft { answers: string[]; price: string; floor: string; discount: string; tiers: Tier[]; custom: boolean; delivery: string }
+const draftKey = (productId: string) => `kc.form.${productId}`;
+
+function loadDraft(productId: string): Partial<Draft> {
+  try { return JSON.parse(sessionStorage.getItem(draftKey(productId)) ?? "{}") as Partial<Draft>; } catch { return {}; }
+}
+function saveDraft(productId: string, draft: Draft) {
+  try { sessionStorage.setItem(draftKey(productId), JSON.stringify(draft)); } catch { /* storage unavailable */ }
+}
+function clearDraft(productId: string) {
+  try { sessionStorage.removeItem(draftKey(productId)); } catch { /* storage unavailable */ }
+}
+
+function DetailsForm({ productId, questions, onSubmit }:
+  { productId: string; questions: string[]; onSubmit: (f: ArtisanFacts) => void }) {
   const { t } = useApp();
-  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
-  const [price, setPrice] = useState("");
-  const [floor, setFloor] = useState("");
-  const [discount, setDiscount] = useState("0");
-  const [tiers, setTiers] = useState<Tier[]>([]);
-  const [custom, setCustom] = useState(false);
-  const [delivery, setDelivery] = useState("");
+  const [saved] = useState(() => loadDraft(productId));
+  const [answers, setAnswers] = useState<string[]>(() =>
+    questions.map((_, i) => saved.answers?.[i] ?? ""));
+  const [price, setPrice] = useState(saved.price ?? "");
+  const [floor, setFloor] = useState(saved.floor ?? "");
+  const [discount, setDiscount] = useState(saved.discount ?? "0");
+  const [tiers, setTiers] = useState<Tier[]>(saved.tiers ?? []);
+  const [custom, setCustom] = useState(saved.custom ?? false);
+  const [delivery, setDelivery] = useState(saved.delivery ?? "");
   const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    saveDraft(productId, { answers, price, floor, discount, tiers, custom, delivery });
+  }, [productId, answers, price, floor, discount, tiers, custom, delivery]);
 
   function submit() {
     const lp = Number(price), fp = floor === "" ? lp : Number(floor), md = Number(discount || 0);

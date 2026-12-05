@@ -119,8 +119,16 @@ This runs a 5-turn English/Hinglish/Hindi/Punjabi negotiation (including a promp
 Set `LLM_PROVIDER=groq` to serve all AI calls through Groq's OpenAI-compatible API (official `openai` SDK). Gemini stays available, so you can switch back at any time.
 
 - `GROQ_API_KEY`: from <https://console.groq.com/keys>.
-- `GROQ_MODEL` (default `qwen/qwen3.8-27b`): the only generally available Groq model that reads images. It also supports JSON-schema output and tool calls.
-- `GROQ_FALLBACK_MODEL` (default `openai/gpt-oss-120b`): a production text model, used after 503/timeouts for text, JSON and tool calls. It is never used for photo calls, because it cannot read images.
+- **Routing:** Groq's rate limits are per model, so calls are split by whether they send a photo.
+  - `GROQ_VISION_MODEL` (default `qwen/qwen3.8-27b`, the only generally available Groq model that reads images) serves calls that send a photo: `extract_attributes`, `b0_generate`, and `verify_grounding` for b0 only.
+  - `GROQ_TEXT_MODEL` (default `openai/gpt-oss-120b`, production) serves every text-only call: `generate_listing`, `verify_grounding` (b1/full check against the extracted attributes, without the photo), `translate`, and all negotiation and reply-translation calls.
+  - `GROQ_MODEL` is still accepted as the old name for the vision model.
+- `GROQ_FALLBACK_MODEL` (default `openai/gpt-oss-20b`): tried once for text-only calls after a 503, a timeout or an exhausted per-minute limit. It is never used for photo calls.
+- **Rate limits:**
+  - A per-minute 429 (RPM, TPM or OTPM) is waited out, using `retry-after` or Groq's "try again in Xs" (at most `RATE_LIMIT_MAX_WAIT_S`, default 30 s), then retried.
+  - A per-day 429 fails fast as `ai_quota`.
+  - A 429 is never reported as "credits used up", even though Groq puts a billing link in it.
+- **Pacing:** before each call, the app checks the tokens each model used in the last 60 s and waits if the call would exceed `GROQ_OTPM_BUDGET` (output tokens, vision model, default 900), `GROQ_TEXT_OTPM_BUDGET` (output tokens, text model, default off) or `GROQ_TPM_BUDGET` (all tokens, default 7200). Each node also has its own output-token ceiling, and reasoning is kept short (`reasoning_effort` "none" for Qwen, "low" for GPT-OSS). Generating a listing on the free tier can therefore take 1–2 minutes.
 - `GROQ_VISION_MODELS` and `GROQ_JSON_SCHEMA_MODELS`: comma-separated capability lists from Groq's docs. Extend them if Groq adds models. Models not in the JSON-schema list use JSON-object mode, with the schema in the prompt and Pydantic validation.
 
 Retries, fallback rules, error codes (`ai_credits_exhausted`, `ai_quota`, `ai_busy`), the daily cap and logging behave the same for both providers. Each `llm_calls` row records the `provider` and the exact model.

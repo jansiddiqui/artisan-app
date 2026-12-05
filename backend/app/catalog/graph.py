@@ -30,6 +30,7 @@ from app.schemas import (
     AttributeExtraction,
     ClaimCheck,
     Listing,
+    TranslatedListing,
     Verification,
     VerifyOutput,
 )
@@ -278,20 +279,25 @@ def _generate_listing(state: GenerateState) -> dict:
 
 
 def _verify_grounding(state: GenerateState) -> dict:
-    """Same evidence for every variant, so their scores are comparable."""
+    """Checks every claim against the evidence. What was seen in the photo enters as the
+    extracted visible/inferred attributes (identical for b1 and full). Only b0 has no
+    extraction, so only b0 sends the photo itself; otherwise the photo would just be extra
+    context, and the call runs text-only (on Groq: the text model, not the vision model)."""
     attributes = stored_attributes(state["product"])
     listing = state["listing"]
     shown = listing.model_dump(exclude={"claims"})
+    send_photo = not attributes
     result = llm.generate_json(
         prompts.VERIFY.format(
             visible=_lines([_attr_line(a) for a in attributes if a.provenance == "visible"]),
             uncertain=_lines([_attr_line(a) for a in attributes if a.provenance == "inferred"]),
             facts=_lines(_fact_lines(state["facts"])),
+            photo_note=prompts.VERIFY_PHOTO_NOTE if send_photo else prompts.VERIFY_NO_PHOTO_NOTE,
             listing=json.dumps(shown, ensure_ascii=False, indent=2),
             claims=_lines(listing.claims) if listing.claims else "NONE",
         ),
         VerifyOutput,
-        [ImageInput(state["image"], JPEG)],
+        [ImageInput(state["image"], JPEG)] if send_photo else None,
         node="verify_grounding",
         variant=state["variant"],
     )
@@ -314,15 +320,20 @@ def _remove_unsupported(state: GenerateState) -> dict:
 def _translate(state: GenerateState) -> dict:
     if not state.get("translate", True):
         return {"translations": {}}
-    source = json.dumps(state["listing"].model_dump(), ensure_ascii=False, indent=2)
+    # Compact in and out: only the fields shown to buyers. Claims and SEO keywords are
+    # English-only verification/search data and are not repeated in hi/pa.
+    fields = set(TranslatedListing.model_fields)
+    source = json.dumps(state["listing"].model_dump(include=fields), ensure_ascii=False)
     out: dict[str, Listing] = {}
     for lang, (language, script_rule) in prompts.TRANSLATE_LANGS.items():
-        out[lang] = llm.generate_json(
+        translated = llm.generate_json(
             prompts.TRANSLATE.format(language=language, script_rule=script_rule, listing=source),
-            Listing,
+            TranslatedListing,
             node="translate",
             variant=state["variant"],
         )
+        out[lang] = Listing.model_validate(
+            {**translated.model_dump(include=fields), "claims": [], "seo_keywords": []})
     return {"translations": out}
 
 

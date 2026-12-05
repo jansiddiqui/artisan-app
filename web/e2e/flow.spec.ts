@@ -88,6 +88,25 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await page.getByTestId("delivery").fill("5-7 days");
   await shot(page, "05-your-details");
   await shot(page, "06-pricing-floor", page.getByTestId("floor"));
+
+  // "Create my listing" fails once (AI busy): every answer and price must survive,
+  // also across a page refresh, and the retry must succeed.
+  const generateUrl = /\/catalog\/[^/]+\/generate/;
+  await page.route(generateUrl, (route) => route.fulfill({
+    status: 503, contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ code: "ai_busy", message: "AI is busy, please try again." }),
+  }), { times: 1 });
+  const expected: [string, string][] = [
+    ["answer-0", "terracotta clay"], ["answer-1", "22 cm tall"], ["price", "800"], ["floor", "650"],
+    ["discount", "15"], ["tier-min-0", "10"], ["tier-pct-0", "10"], ["delivery", "5-7 days"],
+  ];
+  await page.getByTestId("generate").click();
+  await expect(page.getByRole("alert")).toContainText("AI is busy", { timeout: 30_000 });
+  for (const [id, value] of expected) await expect(page.getByTestId(id)).toHaveValue(value);
+  await page.reload();
+  await page.getByTestId("saw-continue").click();
+  for (const [id, value] of expected) await expect(page.getByTestId(id)).toHaveValue(value);
   await page.getByTestId("generate").click();
   await expect(page.getByTestId("verified")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("edit-title")).toHaveValue(/Terracotta Clay/i);

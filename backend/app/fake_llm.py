@@ -151,7 +151,7 @@ def generate_listing(prompt: str) -> Listing:
 def verify(prompt: str) -> VerifyOutput:
     visible = [v.lower() for v in _pairs(_bullets(_section(prompt, "Visible in the photo:", "Uncertain"))).values()]
     uncertain = [v.lower() for v in _pairs(_bullets(_section(prompt, "Uncertain observations", "Provided by"))).values()]
-    artisan = [v.lower() for v in _pairs(_bullets(_section(prompt, "Provided by the artisan:", "The product photo"))).values()]
+    artisan = [v.lower() for v in _pairs(_bullets(_section(prompt, "Provided by the artisan:", "\nLISTING"))).values()]
     claims_text = _section(prompt, "CLAIMS TO CHECK\n", "\n\nFor each claim").strip()
     if claims_text == "NONE":
         listing = json.loads(_section(prompt, "LISTING\n", "\n\nCLAIMS TO CHECK"))

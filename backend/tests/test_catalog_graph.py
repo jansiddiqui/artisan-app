@@ -206,3 +206,23 @@ def test_parse_b0_output_handles_format_and_fallback() -> None:
     assert ok.tags == ["pot", "clay"]
     loose = graph.parse_b0_output("Just a paragraph about a pot.")
     assert loose.description == "Just a paragraph about a pot." and loose.title
+
+
+def test_verifier_sends_photo_only_for_b0(fake_db, fake_llm, jpeg_bytes) -> None:
+    # full/b1 have the extracted attributes as evidence: text-only call (Groq: text model)
+    analyze_and_generate(fake_db, jpeg_bytes, "full")
+    verify = [c for c in fake_llm.calls if c["node"] == "verify_grounding"][0]
+    assert verify["images"] is None and "No photo is attached" in verify["prompt"]
+    # b0 has no extraction: the photo is the only evidence of what is visible
+    fake_llm.calls.clear()
+    analyze_and_generate(fake_db, jpeg_bytes, "b0")
+    verify = [c for c in fake_llm.calls if c["node"] == "verify_grounding"][0]
+    assert verify["images"] is not None and "photo is attached" in verify["prompt"]
+
+
+def test_translate_is_compact(fake_db, fake_llm, jpeg_bytes) -> None:
+    product = analyze_and_generate(fake_db, jpeg_bytes, "full")
+    prompt = fake_llm.prompts("translate")[0]
+    source = prompt.split("LISTING JSON:", 1)[1]
+    assert '"claims"' not in source and '"seo_keywords"' not in source and '"title"' in source
+    assert product["listing"]["hi"]["claims"] == [] and product["listing"]["hi"]["seo_keywords"] == []

@@ -30,11 +30,23 @@ class Settings(BaseSettings):
     LLM_PROVIDER: Literal["gemini", "groq"] = "gemini"
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
-    # Default: the generally available Groq model that reads images and supports
-    # json_schema output and tool calls (Groq docs, Dec 2026: Preview tier).
-    GROQ_MODEL: str = "qwen/qwen3.8-27b"
-    # Production text model; used for text/JSON/tool calls only (it cannot read images).
-    GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-120b"
+    # Model routing per call (Groq limits are per model):
+    #   calls that send an image -> GROQ_VISION_MODEL (the generally available Groq model
+    #   that reads images, json_schema and tools; Groq docs, Dec 2026: Preview tier)
+    #   all text-only calls      -> GROQ_TEXT_MODEL (production model, separate limits)
+    GROQ_VISION_MODEL: str = ""          # "" = GROQ_MODEL (legacy name) or qwen/qwen3.8-27b
+    GROQ_TEXT_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_MODEL: str = ""                 # legacy alias for GROQ_VISION_MODEL
+    # Tried once for text-only calls after 503/timeout/per-minute 429 (never for photos).
+    GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
+    # Client-side pacing per model over a sliding 60 s window (0 = off), kept just under
+    # Groq's limits so we rarely hit a 429: output tokens/min for vision models, output
+    # tokens/min for text models, and total tokens/min for every model.
+    GROQ_OTPM_BUDGET: int = 900
+    GROQ_TEXT_OTPM_BUDGET: int = 0
+    GROQ_TPM_BUDGET: int = 7200
+    # Longest we sleep for one per-minute 429 before retrying (Groq says "try again in Xs").
+    RATE_LIMIT_MAX_WAIT_S: float = 30.0
     # Capabilities per Groq's docs; extend if Groq adds models.
     GROQ_VISION_MODELS: str = "qwen/qwen3.8-27b,meta-models/muse-spark-open"
     GROQ_JSON_SCHEMA_MODELS: str = (

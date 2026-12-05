@@ -69,9 +69,11 @@ def test_overloaded_returns_502_ai_busy_after_fallback(gemini, fake_db) -> None:
     assert gemini["models"] == ["main", "main", "main", "fallback"]  # retried, then fallback once
 
 
-def test_billing_text_without_402_is_still_credits() -> None:
-    e = errors.ClientError(400, {"error": {"message": "Billing account disabled"}})
-    assert llm.error_kind(e) == "credits"
+def test_classification_uses_status_first() -> None:
+    # explicit credits wording on another status is credits; "billing" alone is not
+    assert llm.error_kind(errors.ClientError(400, {"error": {"message": "Your prepayment credits are depleted"}})) == "credits"
+    assert llm.error_kind(errors.ClientError(400, {"error": {"message": "Billing account disabled"}})) == "other"
+    assert llm.error_kind(errors.ClientError(429, {"error": {"message": "Quota exceeded, see billing page"}})) == "quota"
     assert llm.error_kind(CREDITS_402) == "credits"
     assert llm.error_kind(QUOTA_429) == "quota"
     assert llm.error_kind(OVERLOADED_503) == "busy"

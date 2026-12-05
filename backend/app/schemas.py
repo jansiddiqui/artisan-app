@@ -102,6 +102,17 @@ class Listing(BaseModel):
     )
 
 
+class TranslatedListing(BaseModel):
+    """LLM output of the translate node: only the buyer-facing fields (compact output)."""
+
+    title: str
+    description: str
+    specifications: list[str] = Field(default_factory=list)
+    features: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    category: str = ""
+
+
 ClaimSource = Literal["visible_attribute", "artisan_fact", "none"]
 
 

@@ -57,7 +57,7 @@ Uncertain observations (support only hedged claims such as "appears to be ..."):
 {uncertain}
 Provided by the artisan:
 {facts}
-The product photo is attached as additional evidence of what is visible.
+{photo_note}
 
 LISTING
 {listing}
@@ -79,10 +79,14 @@ For each claim decide whether the evidence supports it.
 Return one check per claim, with the claim text copied exactly.
 """
 
+VERIFY_PHOTO_NOTE = "The product photo is attached as additional evidence of what is visible."
+VERIFY_NO_PHOTO_NOTE = ("No photo is attached: what the photo shows is listed above under "
+                        "\"Visible in the photo\" and \"Uncertain observations\".")
+
 TRANSLATE = """Translate this product listing JSON from English to {language}.
 
 Rules:
-- Keep every JSON key in English and keep the same structure and number of list items.
+- Return compact JSON with exactly the same keys (in English) and the same number of list items.
 - Translate all values naturally for Indian buyers; {script_rule}
 - Keep all numbers, prices, measurements and units exactly as written (e.g. "20 cm", "500").
 - Do not add or remove any information.

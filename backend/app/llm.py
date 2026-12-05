@@ -116,11 +116,23 @@ def overrides(*, provider: str | None = None, model: str | None = None,
         _overrides.reset(token)
 
 
-def current_config() -> LLMConfig:
+DEFAULT_GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
+
+
+def groq_vision_model() -> str:
+    s = get_settings()
+    return s.GROQ_VISION_MODEL or s.GROQ_MODEL or DEFAULT_GROQ_VISION_MODEL
+
+
+def current_config(images: bool = False) -> LLMConfig:
+    """Provider/model for one call. On Groq, calls with an image go to the vision model and
+    text-only calls to the text model (limits are per model). An override model (eval runs)
+    forces that one model for every call."""
     s, o = get_settings(), _overrides.get()
     provider = o.get("provider", s.LLM_PROVIDER)
     if provider == "groq":
-        model, fallback = s.GROQ_MODEL, s.GROQ_FALLBACK_MODEL
+        model = groq_vision_model() if images else s.GROQ_TEXT_MODEL
+        fallback = s.GROQ_FALLBACK_MODEL
     else:
         model, fallback = s.GEMINI_MODEL, s.GEMINI_FALLBACK_MODEL
     return LLMConfig(
@@ -178,11 +190,11 @@ def generate_text(
     """Plain-text generation. Returns the model's text."""
     if _fake_mode():
         return _fake(node, variant, lambda: fake_llm.generate_text(prompt, images, node))
-    cfg = current_config()
+    cfg = current_config(images=bool(images))
     if cfg.provider == "groq":
         messages = _groq_messages(prompt, images)
         return _with_retries(node=node, variant=variant, cfg=cfg, images=images,
-                             attempt=_groq_attempt(lambda model: {"messages": messages}, _groq_text))
+                             attempt=_groq_attempt(node, lambda model: {"messages": messages}, _groq_text))
     return _with_retries(node=node, variant=variant, cfg=cfg, images=images,
                          attempt=_gemini_attempt(_contents(prompt, images), None, _parse_text))
 
@@ -200,14 +212,15 @@ def generate_json(
     supports it, otherwise json_object mode with the schema in the prompt."""
     if _fake_mode():
         return _fake(node, variant, lambda: fake_llm.generate_json(prompt, schema, images, node))
-    cfg = current_config()
-    validate = lambda text: schema.model_validate_json(_strip_code_fence(text))  # noqa: E731
+    cfg = current_config(images=bool(images))
+    validate = lambda text: _validate_json(schema, text)  # noqa: E731
     if cfg.provider == "groq":
         json_schema = schema.model_json_schema()
         messages = _groq_messages(prompt + _json_instruction(json_schema), images)
         return _with_retries(
             node=node, variant=variant, cfg=cfg, images=images,
             attempt=_groq_attempt(
+                node,
                 lambda model: {"messages": messages, "response_format": _groq_response_format(model, schema)},
                 lambda resp: validate(_groq_text(resp))),
         )
@@ -389,17 +402,141 @@ def _groq_text(resp: Any) -> str:
     return text
 
 
-def _groq_attempt(build: Callable[[str], dict[str, Any]], parse: Callable[[Any], T]) -> Callable[[str, "_Usage"], T]:
+# Output-token ceiling per node (Groq's per-minute output limits are small, so replies are
+# kept to what each node really needs). Unknown nodes get DEFAULT_MAX_TOKENS.
+MAX_TOKENS = {
+    "extract_attributes": 900, "b0_generate": 600, "generate_listing": 1400,
+    "verify_grounding": 1400, "translate": 1300,
+    "analyze_message": 500, "negotiation_agent": 300, "draft_reply": 700, "n0_respond": 900,
+    "translate_reply": 400,
+}
+DEFAULT_MAX_TOKENS = 1024
+IMAGE_INPUT_TOKENS = 2048  # Groq counts each image as up to 2048 input tokens
+
+
+def _reasoning_params(model: str) -> dict[str, Any]:
+    """Keep reasoning short: reasoning tokens count as output tokens (OTPM). Per Groq docs:
+    Qwen 3.8 accepts reasoning_effort "none"; GPT-OSS accepts "low" + include_reasoning."""
+    if model.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": "low", "include_reasoning": False}
+    if model.startswith("qwen/"):
+        return {"reasoning_effort": "none"}
+    return {}
+
+
+def _estimate_input_tokens(messages: list[dict[str, Any]]) -> int:
+    chars, images = 0, 0
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, str):
+            chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if part.get("type") == "text":
+                    chars += len(part.get("text", ""))
+                elif part.get("type") == "image_url":
+                    images += 1
+        for tc in m.get("tool_calls") or []:
+            chars += len(json.dumps(tc))
+    return chars // 4 + images * IMAGE_INPUT_TOKENS
+
+
+def _groq_attempt(node: str, build: Callable[[str], dict[str, Any]],
+                  parse: Callable[[Any], T]) -> Callable[[str, "_Usage"], T]:
     """`build(model)` returns the chat.completions.create kwargs (they can depend on the
-    model, e.g. json_schema vs json_object for the fallback model)."""
+    model, e.g. json_schema vs json_object for the fallback model). Adds the node's output
+    ceiling and reasoning settings, and waits for the per-model token budget first."""
+    max_tokens = MAX_TOKENS.get(node, DEFAULT_MAX_TOKENS)
+
     def attempt(model: str, usage: _Usage) -> T:
-        resp = get_groq_client().chat.completions.create(model=model, **build(model))
+        kwargs = build(model)
+        est_in = _estimate_input_tokens(kwargs["messages"])
+        est_out = min(max_tokens, _pacer.typical_output(node))
+        _pacer.pace(model, est_in, est_out, node)
+        resp = get_groq_client().chat.completions.create(
+            model=model, max_completion_tokens=max_tokens,
+            extra_body=_reasoning_params(model), **kwargs)
         u = getattr(resp, "usage", None)
-        if u is not None:
-            usage.input_tokens += getattr(u, "prompt_tokens", 0) or 0
-            usage.output_tokens += getattr(u, "completion_tokens", 0) or 0  # includes reasoning tokens
+        in_tok = (getattr(u, "prompt_tokens", 0) or 0) if u is not None else est_in
+        out_tok = (getattr(u, "completion_tokens", 0) or 0) if u is not None else est_out
+        usage.input_tokens += in_tok
+        usage.output_tokens += out_tok  # includes reasoning tokens
+        _pacer.record(model, in_tok, out_tok, node)
         return parse(resp)
     return attempt
+
+
+class TokenPacer:
+    """Per-model sliding 60 s window of tokens used, so we wait BEFORE a call that would go
+    over Groq's per-minute limits instead of getting a 429. Budgets come from settings
+    (GROQ_OTPM_BUDGET for vision models, GROQ_TEXT_OTPM_BUDGET for text models,
+    GROQ_TPM_BUDGET for total tokens); 0 disables a budget."""
+
+    WINDOW = 60.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        import threading
+        from collections import defaultdict, deque
+
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._events: dict[str, Any] = defaultdict(deque)  # model -> deque[(t, in, out)]
+        self._typical: dict[str, int] = {}                  # node -> last output tokens
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
+            self._typical.clear()
+
+    def typical_output(self, node: str) -> int:
+        return self._typical.get(node, 400)
+
+    def budgets(self, model: str) -> tuple[int, int]:
+        s = get_settings()
+        out_budget = s.GROQ_OTPM_BUDGET if model in _csv(s.GROQ_VISION_MODELS) | {groq_vision_model()} \
+            else s.GROQ_TEXT_OTPM_BUDGET
+        return out_budget, s.GROQ_TPM_BUDGET
+
+    def wait_time(self, model: str, est_in: int, est_out: int) -> float:
+        """Seconds until a call with these estimates fits both budgets."""
+        out_budget, total_budget = self.budgets(model)
+        now = self._clock()
+        with self._lock:
+            q = self._events[model]
+            while q and now - q[0][0] >= self.WINDOW:
+                q.popleft()
+            events = list(q)
+        wait = 0.0
+        for budget, cost, need in ((out_budget, lambda e: e[2], est_out),
+                                   (total_budget, lambda e: e[1] + e[2], est_in + est_out)):
+            if not budget:
+                continue
+            used = sum(cost(e) for e in events)
+            if used + need <= budget:
+                continue
+            freed = 0
+            for e in events:  # oldest first: wait until enough of the window has expired
+                freed += cost(e)
+                if used - freed + need <= budget:
+                    wait = max(wait, self.WINDOW - (now - e[0]))
+                    break
+            else:
+                wait = max(wait, self.WINDOW - (now - events[-1][0]) if events else 0.0)
+        return max(0.0, wait)
+
+    def pace(self, model: str, est_in: int, est_out: int, node: str) -> None:
+        wait = min(self.wait_time(model, est_in, est_out), self.WINDOW)
+        if wait > 0:
+            logger.info("LLM %s [%s]: pacing %.1f s to stay under the per-minute token limits", node, model, wait)
+            _sleep(wait)
+
+    def record(self, model: str, in_tokens: int, out_tokens: int, node: str) -> None:
+        with self._lock:
+            self._events[model].append((self._clock(), in_tokens, out_tokens))
+            self._typical[node] = out_tokens
+
+
+_pacer = TokenPacer()
 
 
 def _groq_tool_agent(prompt: str, tools: list[Tool], by_name: dict[str, Tool], *, node: str,
@@ -419,7 +556,7 @@ def _groq_tool_agent(prompt: str, tools: list[Tool], by_name: dict[str, Tool], *
     for _ in range(max_steps):
         msg = _with_retries(
             node=node, variant=variant, cfg=cfg, images=None,
-            attempt=_groq_attempt(lambda model: {"messages": messages, "tools": tool_specs,
+            attempt=_groq_attempt(node, lambda model: {"messages": messages, "tools": tool_specs,
                                                  "tool_choice": "auto"}, message_of))
         requested = msg.tool_calls or []
         if not requested:
@@ -517,15 +654,52 @@ def _attempts(attempt: Callable[[str, _Usage], T], model: str, usage: _Usage, ma
             logger.warning("LLM %s [%s] attempt %d/%d failed: %r", node, model, n, max_attempts, e)
             if not _is_retryable(e) or n == max_attempts:
                 break
-            _sleep(BACKOFF_SECONDS * 2 ** (n - 1))
+            if is_per_minute_rate_limit(e):
+                # Wait as long as the provider asks (retry-after / "try again in Xs"), capped.
+                wait = min(retry_after_seconds(e) or BACKOFF_SECONDS * 2 ** (n - 1),
+                           get_settings().RATE_LIMIT_MAX_WAIT_S)
+                logger.info("LLM %s [%s]: rate limited, waiting %.1f s before retrying", node, model, wait)
+                _sleep(wait + 0.25)
+            else:
+                _sleep(BACKOFF_SECONDS * 2 ** (n - 1))
     return None, last_error
 
 
 # ---------------------------------------------------------------- error classification
 
-_BILLING_MARKERS = ("prepayment credits", "credits are depleted", "billing", "payment required",
-                    "insufficient balance", "insufficient_quota")
-_DAILY_MARKERS = ("perday", "per day", "tokens per day", "requests per day")
+# Explicit "out of money" wording only. Never just "billing": Groq puts a billing URL in
+# every 429 ("Upgrade to Dev Tier ... /settings/billing").
+_CREDITS_MARKERS = ("prepayment credits", "credits are depleted", "credits depleted",
+                    "insufficient balance", "insufficient credit")
+# Per-DAY limits fail fast; per-minute limits (RPM/TPM/OTPM) are waited out.
+_DAILY_MARKERS = ("perday", "per day", "tokens per day", "requests per day", "(rpd)", "(tpd)")
+_RETRY_IN = re.compile(
+    r"(?:try again|retry)\s+in\s+(\d+(?:\.\d+)?ms|(?:\d+(?:\.\d+)?h)?(?:\d+(?:\.\d+)?m(?!s))?(?:\d+(?:\.\d+)?s)?)",
+    re.IGNORECASE)
+_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+
+
+def is_per_minute_rate_limit(e: BaseException) -> bool:
+    return _status(e) == 429 and not any(m in str(e).lower() for m in _DAILY_MARKERS)
+
+
+def retry_after_seconds(e: BaseException) -> float | None:
+    """Seconds the provider asks us to wait: the retry-after header, else the message
+    ("Please try again in 18.36s", "retry in 1m2.5s", "in 680ms")."""
+    response = getattr(e, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            value = headers.get("retry-after")
+            if value is not None:
+                return float(value)
+        except (TypeError, ValueError):
+            pass
+    m = _RETRY_IN.search(str(e))
+    if not m or not m.group(1):
+        return None
+    factor = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+    return sum(float(num) * factor[unit] for num, unit in _DURATION_PART.findall(m.group(1))) or None
 # Groq rejects a reply the MODEL got wrong (a misspelt tool name, JSON that fails the schema)
 # with a 400. That is bad model output, not a bad request, so it is retried like invalid JSON.
 _BAD_GENERATION_MARKERS = ("tool call validation failed", "json_validate_failed", "failed_generation")
@@ -541,17 +715,19 @@ def _status(e: BaseException) -> int | None:
 
 
 def error_kind(e: BaseException | None) -> str:
-    """Classify the final provider error (see LLMError.kind)."""
+    """Classify the final provider error (see LLMError.kind): HTTP status / exception type
+    FIRST, message text second. A 429 is always 'quota', whatever its message says."""
     if e is None:
         return "other"
-    text = str(e).lower()
     status = _status(e)
-    if status == 402 or any(m in text for m in _BILLING_MARKERS):
+    if status == 402:
         return "credits"
     if status == 429:
         return "quota"
     if status in (498, 500, 502, 503, 504):
         return "busy"
+    if any(m in str(e).lower() for m in _CREDITS_MARKERS):
+        return "credits"   # e.g. Gemini's "prepayment credits are depleted" on another status
     if status is not None:
         return "other"
     if isinstance(e, Exception) and (_is_timeout(e) or isinstance(e, openai.APIConnectionError)):
@@ -576,11 +752,14 @@ def _is_retryable(e: Exception) -> bool:
 
 
 def _should_fallback(e: Exception) -> bool:
-    """Only an overloaded or slow model justifies switching models. Never for billing
-    errors: the fallback model uses the same billing account."""
+    """Switch models only when THIS model is overloaded, slow or out of its per-minute
+    limit (limits are per model, so the fallback has its own). Never for billing errors or
+    per-day limits."""
     if error_kind(e) == "credits":
         return False
     status = _status(e)
+    if status == 429:
+        return is_per_minute_rate_limit(e)
     if status is not None:
         return status in FALLBACK_SERVER_CODES
     return _is_timeout(e)
@@ -592,6 +771,19 @@ def _is_timeout(e: Exception) -> bool:
     if isinstance(e, (httpx.TimeoutException, TimeoutError, openai.APITimeoutError)):
         return True
     return any(cls.__name__ in ("TimeoutException", "APITimeoutError") for cls in type(e).__mro__)
+
+
+def _validate_json(schema: type[M], text: str) -> M:
+    """Pydantic validation of a JSON reply. Tolerates a code fence and a one-item array
+    wrapping the object (seen live: `[{...}]` for the Punjabi translation)."""
+    raw = _strip_code_fence(text)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return schema.model_validate_json(raw)  # raises a clear validation error
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        data = data[0]
+    return schema.model_validate(data)
 
 
 def _strip_code_fence(text: str) -> str:

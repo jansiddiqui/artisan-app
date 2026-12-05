@@ -62,8 +62,8 @@ def run_variant(client: TestClient, seller_id: str, image: bytes, variant: str) 
 
     # Tokens/latency for this variant's LLM calls, from llm_calls.
     rows = (db.get_supabase().table("llm_calls")
-            .select("node,model,latency_ms,input_tokens,output_tokens,ok")
-            .eq("variant", variant).gte("created_at", started).execute().data)
+            .select("id,node,model,latency_ms,input_tokens,output_tokens,ok,error")
+            .eq("variant", variant).gte("created_at", started).order("id").execute().data)
     return {
         "variant": variant,
         "seconds": time.perf_counter() - t0,
@@ -112,6 +112,13 @@ def print_details(r: dict) -> None:
         print("ERROR:", r["error"])
         return
     en = r["listing"]["en"]
+    print("LLM CALLS (in order):")
+    for row in r["llm_rows"]:
+        note = "" if row["ok"] else f"  FAILED: {(row.get('error') or '')[:120]}"
+        if row["ok"] and row.get("error"):
+            note = f"  ({row['error'][:80]})"
+        print(f"  {row['node']:<20} {row['model']:<24} {row['latency_ms'] / 1000:6.1f} s  "
+              f"in {row['input_tokens'] or 0:>5}  out {row['output_tokens'] or 0:>5}{note}")
     print("TITLE:", en["title"])
     print(textwrap.fill("DESCRIPTION: " + en["description"], 100))
     if en["specifications"]:
