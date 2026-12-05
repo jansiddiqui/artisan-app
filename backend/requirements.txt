@@ -13,3 +13,5 @@ httpx==0.28.1
 pytest==9.2.0
 # Image resizing before upload (catalog analyze step).
 pillow==13.0.0
+# Second LLM provider (Groq, OpenAI-compatible API).
+openai==3.65.0

@@ -4,6 +4,7 @@ All database access goes through these functions, so tests can replace them
 with an in-memory fake.
 """
 
+import logging
 import uuid
 from functools import lru_cache
 from pathlib import PurePath
@@ -13,6 +14,8 @@ import httpx
 from supabase import Client, create_client
 
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 PRODUCT_IMAGES_BUCKET = "product-images"
 Row = dict[str, Any]
@@ -77,8 +80,17 @@ def count_live_llm_calls_since(iso_timestamp: str) -> int:
 
 
 def log_llm_call(row: Row) -> None:
-    """Insert one row into llm_calls. Raises on failure; callers decide how to handle it."""
-    get_supabase().table("llm_calls").insert(row).execute()
+    """Insert one row into llm_calls. Raises on failure; callers decide how to handle it.
+
+    If the database does not have the `provider` column yet (migration
+    supabase/migrations/002_provider.sql not run), the row is stored without it."""
+    try:
+        get_supabase().table("llm_calls").insert(row).execute()
+    except Exception as e:
+        if "provider" not in row or "provider" not in str(e):
+            raise
+        logger.warning("llm_calls has no 'provider' column yet: run supabase/migrations/002_provider.sql")
+        get_supabase().table("llm_calls").insert({k: v for k, v in row.items() if k != "provider"}).execute()
 
 
 def insert_user(row: Row) -> Row:

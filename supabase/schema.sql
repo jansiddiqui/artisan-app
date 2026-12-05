@@ -86,6 +86,7 @@ create table if not exists public.llm_calls (
     id            bigserial primary key,
     node          text not null,
     variant       text,
+    provider      text,               -- gemini | groq | fake (migration 002)
     model         text,
     latency_ms    int check (latency_ms is null or latency_ms >= 0),
     input_tokens  int check (input_tokens is null or input_tokens >= 0),

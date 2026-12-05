@@ -23,8 +23,24 @@ class Settings(BaseSettings):
     GEMINI_FALLBACK_MODEL: str = "gemini-3.5-flash"
     # Eval scripts set ALLOW_FALLBACK=false so each experiment uses one single model.
     ALLOW_FALLBACK: bool = True
-    # Per-attempt timeout for a Gemini request.
+    # Per-attempt timeout for an LLM request (used for Gemini AND Groq).
     GEMINI_TIMEOUT_S: float = 60.0
+
+    # ---- provider switch: "gemini" (default) or "groq" (OpenAI-compatible API)
+    LLM_PROVIDER: Literal["gemini", "groq"] = "gemini"
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    # Default: the generally available Groq model that reads images and supports
+    # json_schema output and tool calls (Groq docs, Dec 2026: Preview tier).
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
+    # Production text model; used for text/JSON/tool calls only (it cannot read images).
+    GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-120b"
+    # Capabilities per Groq's docs; extend if Groq adds models.
+    GROQ_VISION_MODELS: str = "qwen/qwen3.8-27b,meta-models/muse-spark-open"
+    GROQ_JSON_SCHEMA_MODELS: str = (
+        "openai/gpt-oss-20b,openai/gpt-oss-120b,openai/gpt-oss-safeguard-20b,"
+        "qwen/qwen3.8-27b,meta-models/muse-spark-open"
+    )
     # "fake" = deterministic fake LLM for UI work/demos/e2e (no Gemini calls, model='fake'
     # in llm_calls). Never use fake for experiments.
     LLM_MODE: Literal["live", "fake"] = "live"

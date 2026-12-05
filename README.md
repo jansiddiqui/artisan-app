@@ -112,7 +112,34 @@ This runs a 5-turn English/Hinglish/Hindi/Punjabi negotiation (including a promp
 - `GEMINI_MODEL`: the main model.
 - `GEMINI_FALLBACK_MODEL`: tried once if the main model fails all 3 attempts with 503/504 or a timeout. Each `llm_calls` row records the model actually used.
 - `ALLOW_FALLBACK=false`: **set this for every experiment run** so all results come from one model.
-- `GEMINI_TIMEOUT_S`: per-attempt timeout (default 60).
+- `GEMINI_TIMEOUT_S`: per-attempt timeout (default 60). It applies to Groq too.
+
+### Second provider: Groq
+
+Set `LLM_PROVIDER=groq` to serve all AI calls through Groq's OpenAI-compatible API (official `openai` SDK). Gemini stays available, so you can switch back at any time.
+
+- `GROQ_API_KEY`: from <https://console.groq.com/keys>.
+- `GROQ_MODEL` (default `qwen/qwen3.8-27b`): the only generally available Groq model that reads images. It also supports JSON-schema output and tool calls.
+- `GROQ_FALLBACK_MODEL` (default `openai/gpt-oss-120b`): a production text model, used after 503/timeouts for text, JSON and tool calls. It is never used for photo calls, because it cannot read images.
+- `GROQ_VISION_MODELS` and `GROQ_JSON_SCHEMA_MODELS`: comma-separated capability lists from Groq's docs. Extend them if Groq adds models. Models not in the JSON-schema list use JSON-object mode, with the schema in the prompt and Pydantic validation.
+
+Retries, fallback rules, error codes (`ai_credits_exhausted`, `ai_quota`, `ai_busy`), the daily cap and logging behave the same for both providers. Each `llm_calls` row records the `provider` and the exact model.
+
+**Migration (once):** run [`supabase/migrations/002_provider.sql`](supabase/migrations/002_provider.sql) in the Supabase SQL Editor. It adds the `provider` column; until you run it, rows are still logged, just without the provider.
+
+**Live check:** from `backend`, with the venv activated (makes 4 real Groq calls):
+
+```powershell
+python scripts\smoke_groq.py
+```
+
+**Experiments:** the provider and model can be chosen per run in code, independent of `.env`:
+
+```python
+from app import llm
+with llm.overrides(provider="groq", model="qwen/qwen3.8-27b", allow_fallback=False):
+    ...  # every LLM call in this block uses exactly that model
+```
 
 ## Run the web app with the backend (Windows PowerShell)
 
