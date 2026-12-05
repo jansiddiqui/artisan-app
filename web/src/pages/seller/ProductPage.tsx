@@ -379,7 +379,7 @@ function Review({ product, onChange }: { product: Product; onChange: (p: Product
       </Card>
 
       {product.attributes?.attributes && (
-        <details className="group mt-3 rounded-card bg-white p-4 shadow-soft">
+        <details className="group mt-3 rounded-card bg-white p-4 shadow-soft" data-testid="saw-details">
           <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between text-base font-medium">
             {t("saw.title")}
             <ChevronDown className="h-5 w-5 transition group-open:rotate-180" aria-hidden />

@@ -303,12 +303,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((text: string, tone: ToastTone = "ok") => {
     const id = next.current++;
     setItems((prev) => [...prev, { id, text, tone }]);
-    setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), 3500);
+    setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), 3000);
   }, []);
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 top-[4.75rem] z-50 mx-auto flex max-w-[480px] flex-col items-center gap-2 px-4">
+      {/* Bottom of the screen, just above the nav pill / action bar: never over headings. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[var(--toast-bottom)] z-50 mx-auto flex max-w-[480px] flex-col items-center gap-2 px-4">
         {items.map((it) => (
           <div key={it.id} data-testid="toast" role={it.tone === "error" ? "alert" : "status"}
             className={`glass pop pointer-events-auto flex items-center gap-2 rounded-full px-4 py-2.5 text-[15px] font-medium ${it.tone === "error" ? "text-bad-700" : "text-ink"}`}>
@@ -357,8 +358,8 @@ export function WakeBanner() {
 /** Glass action bar fixed to the bottom of the phone-width column. */
 export function StickyBar({ children }: { children: ReactNode }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div className="glass flex items-center gap-2 rounded-full p-2">{children}</div>
+    <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] px-4 pb-[var(--bar-offset)]" data-testid="action-bar">
+      <div className="glass flex h-[var(--bar-height)] items-center gap-2 rounded-full p-2">{children}</div>
     </div>
   );
 }

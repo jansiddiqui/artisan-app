@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, ImagePlus, Inbox } from "lucide-react";
 import { Link } from "react-router";
 import { api, listingIn, rupees, type PendingDraft, type Product } from "../../api";
-import { useApp } from "../../state";
+import { greetingName, useApp } from "../../state";
 import {
   EmptyState, ErrorBox, Heading, SectionTitle, SkeletonGrid, StatTile, StatusChip, Thumb, timeAgo, usePolling,
 } from "../../ui";
@@ -26,7 +26,7 @@ export default function SellerHome() {
 
   const byId = Object.fromEntries((products ?? []).map((p) => [p.id, p]));
   const published = products?.filter((p) => p.status === "published").length ?? 0;
-  const firstName = user?.name.split(/[\s-]/)[0] ?? "";
+  const firstName = greetingName(user?.name);
 
   return (
     <div className="rise">

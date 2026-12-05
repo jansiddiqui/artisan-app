@@ -63,7 +63,8 @@ function Shell({ children, nav = false, back = false, bare = false, welcome = fa
     <div className="relative mx-auto flex min-h-dvh max-w-[480px] flex-col">
       {!bare && <Header back={back} welcome={welcome} />}
       <WakeBanner />
-      <main className={`flex-1 ${bare ? "" : "px-4 pt-2"} ${nav ? "pb-32" : "pb-28"}`}>{children}</main>
+      {/* Room for the nav pill / action bar + safe area + 24 px (see --bottom-clear). */}
+      <main className={`flex-1 pb-[var(--bottom-clear)] ${bare ? "" : "px-4 pt-2"}`}>{children}</main>
       {nav && <BottomNav />}
     </div>
   );
@@ -158,7 +159,7 @@ function BottomNav() {
       ];
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[480px] items-center gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[480px] items-center gap-3 px-4 pb-[var(--bar-offset)]" data-testid="bottom-nav">
       <nav aria-label="Main" className="glass flex flex-1 items-center gap-1 rounded-full p-1.5">
         {items.map((it) => (
           <NavLink key={it.to} to={it.to} end={it.to === "/seller" || it.to === "/shop"} data-testid={`nav-${it.label}`}

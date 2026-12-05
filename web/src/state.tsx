@@ -27,7 +27,14 @@ function save(key: string, value: unknown): void {
   }
 }
 
-export const toUiLang = (code: string | undefined): Lang => (code === "hi" || code === "pa" ? code : "en");
+/** First word of the name (split on whitespace only, so "E2E-Asha" stays whole);
+ *  falls back to the full name. */
+export function greetingName(name: string | undefined | null): string {
+  const full = (name ?? "").trim();
+  return full.split(/\s+/)[0] || full;
+}
+
+export const toUiLang =(code: string | undefined): Lang => (code === "hi" || code === "pa" ? code : "en");
 
 interface AppState {
   user: User | null;

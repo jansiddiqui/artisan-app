@@ -59,7 +59,8 @@ export default function ChatPage() {
   const waiting = role === "buyer" && !outbox && last?.sender === "buyer";
 
   return (
-    <div className={`flex min-h-[calc(100dvh-6rem)] flex-col ${role === "buyer" ? "pb-32" : ""}`}>
+    // The buyer's chips + input bar are 3.5rem taller than a normal action bar.
+    <div className={`flex min-h-[calc(100dvh-6rem)] flex-col ${role === "buyer" ? "pb-14" : ""}`}>
       <h1 className="heading text-[26px] font-light leading-tight">{conv?.other_name ?? t("chats.title")}</h1>
       {conv && (
         <div className="mt-3 flex items-center gap-3 rounded-full bg-white p-1.5 pr-2 shadow-soft" data-testid="chat-product">
@@ -111,7 +112,7 @@ export default function ChatPage() {
       <ErrorBox error={error} />
 
       {role === "buyer" && (
-        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] space-y-2 px-4 pb-[var(--bar-offset)]" data-testid="action-bar">
           <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-1">
             {CHIPS.map((k) => (
               <button key={k} disabled={!!outbox} onClick={() => send(t(k))}

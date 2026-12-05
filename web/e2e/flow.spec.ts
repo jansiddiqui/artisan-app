@@ -22,6 +22,28 @@ async function shot(page: Page, name: string, at?: Locator) {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
+/** Scrolled to the very bottom, the page's last item must end above the floating nav pill /
+ *  sticky action bar (the page reserves bar + safe area + 24 px). */
+async function expectBottomClear(page: Page, last: Locator) {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(150);
+  const item = await last.boundingBox();
+  const bar = await page.locator('[data-testid="bottom-nav"], [data-testid="action-bar"]').first().boundingBox();
+  expect(item && bar).toBeTruthy();
+  expect(item!.y + item!.height).toBeLessThanOrEqual(bar!.y - 16);
+}
+
+/** Toasts float just above the bottom bar, in the lower half of the screen (never on headings). */
+async function expectToastAboveBar(page: Page, text: string) {
+  const toast = page.getByTestId("toast");
+  await expect(toast).toContainText(text);
+  const box = await toast.boundingBox();
+  const bar = await page.locator('[data-testid="bottom-nav"], [data-testid="action-bar"]').first().boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(box!.y).toBeGreaterThan(viewport.height / 2);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y);
+}
+
 async function switchTo(page: Page, name: string) {
   await page.getByTestId("header-settings").click();
   await page.getByTestId(`switch-${name}`).click();
@@ -70,14 +92,17 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page.getByTestId("verified")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("edit-title")).toHaveValue(/Terracotta Clay/i);
   await shot(page, "07-review-listing");
+  await expectBottomClear(page, page.getByTestId("saw-details"));
   await page.getByTestId("publish").click();
   await expect(page.getByTestId("review-note")).toBeVisible();
-  await expect(page.getByTestId("toast")).toContainText("Published");
+  await expectToastAboveBar(page, "Published");
 
   await page.getByTestId("header-back").click();
   await expect(page).toHaveURL(/\/seller$/);
   await expect(page.getByTestId("product-row").first()).toContainText("Published");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(`Namaste, ${seller}`); // whitespace split only
   await shot(page, "08-seller-home");
+  await expectBottomClear(page, page.getByTestId("product-row").last());
 
   // ---------------------------------------------------------------- buyer (Hindi UI)
   await page.getByTestId("header-settings").click();
@@ -89,6 +114,7 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page).toHaveURL(/\/shop$/);
   await expect(page.getByTestId("shop-card").first()).toBeVisible();
   await shot(page, "09-buyer-shop-hindi");
+  await expectBottomClear(page, page.getByTestId("shop-card").last());
 
   await page.goto(`/shop/${productId}`);
   await expect(page.getByTestId("product-title")).toContainText("Terracotta Clay");
@@ -110,14 +136,15 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   // Lists poll every 5 s, so a single failed refresh (flaky DB connection) recovers by itself.
   await expect(page.getByTestId("inbox-item").first()).toBeVisible({ timeout: 20_000 });
   await shot(page, "12-seller-inbox");
+  await expectBottomClear(page, page.getByTestId("inbox-item").last());
   await page.getByTestId("inbox-item").first().click();
   const card = page.getByTestId("draft-card");
   await expect(card.getByTestId("buyer-text")).toContainText("500", { timeout: 20_000 });
   await expect(card.getByTestId("option-0")).toContainText("680"); // policy counter, never below 650
   await shot(page, "13-reply-detail");
   await page.getByTestId("send-reply").click();
-  await expect(page.getByTestId("toast")).toContainText("Reply sent");
   await expect(page).toHaveURL(/\/seller\/inbox$/);
+  await expectToastAboveBar(page, "Reply sent");
 
   // ---------------------------------------------------------------- buyer sees the reply
   await switchTo(page, buyer);
@@ -126,6 +153,11 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page.getByTestId("waiting")).toHaveCount(0);
   await expect(page.getByTestId("chat-product")).toBeVisible({ timeout: 15_000 });
   await shot(page, "14-buyer-chat-reply");
+  await expectBottomClear(page, page.getByTestId("msg-seller").last());
+
+  await page.goto("/chats");
+  await expect(page.getByTestId("chat-row").first()).toBeVisible({ timeout: 20_000 });
+  await expectBottomClear(page, page.getByTestId("chat-row").last());
 
   // ---------------------------------------------------------------- mock order
   await page.goto(`/buy/${productId}`);

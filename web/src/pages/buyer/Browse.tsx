@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart, Search, Store } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { api, listingIn, rupees, type PublicProduct } from "../../api";
-import { useApp } from "../../state";
+import { greetingName, useApp } from "../../state";
 import { Chip, EmptyState, ErrorBox, Heading, SkeletonGrid, Thumb, usePolling } from "../../ui";
 
 const FAV_KEY = "kc.favourites";
@@ -61,7 +61,7 @@ export default function Browse() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products, query, category, lang]);
 
-  const firstName = user?.name.split(/[\s-]/)[0] ?? "";
+  const firstName = greetingName(user?.name);
 
   return (
     <div className="rise">

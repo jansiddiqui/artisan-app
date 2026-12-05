@@ -43,6 +43,18 @@
   --shadow-float: 0 12px 40px rgb(28 25 23 / 0.14);
 }
 
+/* ------------------------------------------------- bottom bar geometry
+   The floating nav pill (64 px action button) and every sticky action bar (48 px button
+   + 8 px padding top/bottom) are 4rem tall and sit max(1rem, safe-area) above the bottom.
+   Pages reserve that space + 24 px so the last item can scroll fully into view, and
+   toasts float 12 px above the bar so they never cover headings. */
+:root {
+  --bar-height: 4rem;
+  --bar-offset: max(1rem, env(safe-area-inset-bottom));
+  --bottom-clear: calc(var(--bar-height) + var(--bar-offset) + 24px);
+  --toast-bottom: calc(var(--bar-height) + var(--bar-offset) + 12px);
+}
+
 /* ---------------------------------------------------------------- base */
 html {
   background: var(--color-canvas);
