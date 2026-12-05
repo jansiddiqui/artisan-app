@@ -92,7 +92,9 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page.getByTestId("verified")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("edit-title")).toHaveValue(/Terracotta Clay/i);
   await shot(page, "07-review-listing");
+  await expect(page.getByTestId("app-header")).toHaveAttribute("data-scrolled", "false");
   await expectBottomClear(page, page.getByTestId("saw-details"));
+  await expect(page.getByTestId("app-header")).toHaveAttribute("data-scrolled", "true"); // frosted once scrolled
   await page.getByTestId("publish").click();
   await expect(page.getByTestId("review-note")).toBeVisible();
   await expectToastAboveBar(page, "Published");

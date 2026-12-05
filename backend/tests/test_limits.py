@@ -111,7 +111,8 @@ def test_cap_returns_503_from_the_api(monkeypatch, fake_db) -> None:
     r = client.post("/catalog/analyze", data={"seller_id": seller["id"]},
                     files={"image": ("p.jpg", make_jpeg((50, 50)), "image/jpeg")})
     assert r.status_code == 503
-    assert r.json() == {"detail": "Daily AI limit reached, try tomorrow"}
+    assert r.json()["code"] == "daily_limit"
+    assert r.json()["detail"] == "Daily AI limit reached, try tomorrow"
 
 
 # ================================================================ rate limiter

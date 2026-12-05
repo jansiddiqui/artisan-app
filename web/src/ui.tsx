@@ -167,6 +167,8 @@ export function StepIndicator({ current }: { current: 1 | 2 | 3 | 4 }) {
 export function errorText(error: unknown, t: T): string {
   if (error instanceof ApiError) {
     if (error.kind === "ai_busy") return t("err.ai_busy");
+    if (error.kind === "ai_credits") return t("err.ai_credits");
+    if (error.kind === "ai_quota") return t("err.ai_quota");
     if (error.kind === "daily_limit") return t("err.daily_limit");
     if (error.kind === "rate_limited") return t("err.rate_limited");
     if (error.kind === "too_large") return t("add.too_big");
@@ -205,11 +207,12 @@ export function WarningCard({ title, children, testId }: { title: string; childr
   );
 }
 
-export function EmptyState({ icon, text }: { icon: ReactNode; text: string }) {
+export function EmptyState({ icon, text, action }: { icon: ReactNode; text: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-card bg-white/60 px-6 py-10 text-center ring-1 ring-line">
       <span className="flex h-14 w-14 items-center justify-center rounded-full bg-clay-50 text-clay-600">{icon}</span>
       <p className="max-w-xs text-[15px] text-muted">{text}</p>
+      {action && <div className="mt-1">{action}</div>}
     </div>
   );
 }
@@ -366,22 +369,7 @@ export function StickyBar({ children }: { children: ReactNode }) {
 
 // ================================================================ misc
 
-/** Calls `fn` now and every `ms` while mounted (skips overlapping calls). */
-export function usePolling(fn: () => Promise<void>, ms: number, deps: unknown[]) {
-  const busy = useRef(false);
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      if (busy.current || !alive) return;
-      busy.current = true;
-      try { await fn(); } finally { busy.current = false; }
-    };
-    void tick();
-    const id = setInterval(tick, ms);
-    return () => { alive = false; clearInterval(id); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-}
+// Polling lives in polling.ts (one shared, visibility-aware poller per endpoint).
 
 export function Thumb({ src, alt = "", className = "h-14 w-14" }: { src: string | null | undefined; alt?: string; className?: string }) {
   return src

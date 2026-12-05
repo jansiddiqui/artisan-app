@@ -1,23 +1,15 @@
-import { useState } from "react";
 import { MessageCircle } from "lucide-react";
 import { Link } from "react-router";
-import { api, type ConversationSummary } from "../api";
+import { api } from "../api";
+import { POLL, usePolled } from "../polling";
 import { useApp } from "../state";
-import { EmptyState, ErrorBox, Heading, SkeletonList, Thumb, timeAgo, usePolling } from "../ui";
+import { EmptyState, ErrorBox, Heading, SkeletonList, Thumb, timeAgo } from "../ui";
 
 export default function ChatList() {
   const { t, user, lang } = useApp();
-  const [items, setItems] = useState<ConversationSummary[] | null>(null);
-  const [error, setError] = useState<unknown>(null);
-
-  usePolling(async () => {
-    try {
-      setItems(await api.conversations(user!.id));
-      setError(null);
-    } catch (e) {
-      setError(e);
-    }
-  }, 5000, [user?.id]);
+  const convQ = usePolled(POLL.conversations(user!.id), () => api.conversations(user!.id), POLL.list);
+  const items = convQ.loaded ? convQ.data ?? null : null;
+  const error = !convQ.data ? convQ.error : null;
 
   return (
     <div className="rise">

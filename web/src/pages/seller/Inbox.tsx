@@ -1,28 +1,18 @@
-import { useState } from "react";
 import { ChevronRight, Inbox as InboxIcon } from "lucide-react";
 import { Link } from "react-router";
-import { api, listingIn, type PendingDraft, type Product } from "../../api";
+import { api, listingIn } from "../../api";
+import { POLL, usePolled } from "../../polling";
 import { useApp } from "../../state";
-import { EmptyState, ErrorBox, Heading, SkeletonList, Thumb, timeAgo, usePolling } from "../../ui";
+import { EmptyState, ErrorBox, Heading, SkeletonList, Thumb, timeAgo } from "../../ui";
 
-/** Pending reply drafts, polled every 5 s. Nothing reaches a buyer without a tap here. */
+/** Pending reply drafts (shared 10 s poller). Nothing reaches a buyer without a tap here. */
 export default function Inbox() {
   const { t, user, lang } = useApp();
-  const [items, setItems] = useState<PendingDraft[] | null>(null);
-  const [products, setProducts] = useState<Record<string, Product>>({});
-  const [error, setError] = useState<unknown>(null);
-
-  usePolling(async () => {
-    try {
-      // Fetched together so a draft never shows up without its product photo/title.
-      const [pending, all] = await Promise.all([api.pending(user!.id), api.sellerProducts(user!.id)]);
-      setProducts(Object.fromEntries(all.map((p) => [p.id, p])));
-      setItems(pending);
-      setError(null);
-    } catch (e) {
-      setError(e);
-    }
-  }, 5000, [user?.id]);
+  const pendingQ = usePolled(POLL.pending(user!.id), () => api.pending(user!.id), POLL.list);
+  const productsQ = usePolled(POLL.sellerProducts(user!.id), () => api.sellerProducts(user!.id), POLL.list);
+  const items = pendingQ.loaded ? pendingQ.data ?? null : null;
+  const products = Object.fromEntries((productsQ.data ?? []).map((p) => [p.id, p]));
+  const error = !pendingQ.data ? pendingQ.error : null;
 
   return (
     <div className="rise">

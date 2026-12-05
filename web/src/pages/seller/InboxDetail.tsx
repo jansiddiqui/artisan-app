@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Info, Pencil, Send, X } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, listingIn, rupees, type PendingDraft, type Product } from "../../api";
+import { POLL, refreshPolled, usePolled } from "../../polling";
 import { useApp } from "../../state";
 import {
   Button, Card, EmptyState, ErrorBox, errorText, inputCls, SkeletonList, StatusChip, StickyBar, Thumb, timeAgo,
@@ -14,11 +15,12 @@ export default function InboxDetail() {
   const { t, user, lang } = useApp();
   const toast = useToast();
   const navigate = useNavigate();
-  // Opened from the list: show its data at once, then refresh in the background.
+  // Opened from the list: show its data at once. The shared /pending poller (already warm
+  // from the list) keeps it current without an extra request.
   const passed = useLocation().state as { item?: PendingDraft; product?: Product } | null;
   const fromList = passed?.item?.draft.id === id ? passed : null;
-  const [item, setItem] = useState<PendingDraft | null | undefined>(fromList?.item);  // null = no longer pending
-  const [product, setProduct] = useState<Product | undefined>(fromList?.product);
+  const pendingQ = usePolled(POLL.pending(user!.id), () => api.pending(user!.id), POLL.list);
+  const productsQ = usePolled(POLL.sellerProducts(user!.id), () => api.sellerProducts(user!.id), POLL.list);
   const [chosen, setChosen] = useState(0);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -26,20 +28,17 @@ export default function InboxDetail() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [pending, all] = await Promise.all([api.pending(user!.id), api.sellerProducts(user!.id)]);
-      const found = pending.find((p) => p.draft.id === id) ?? null;
-      setItem(found);
-      setProduct(all.find((p) => p.id === found?.product_id));
-      setError(null);
-    } catch (e) {
-      setError(e);
-    }
-  }, [user, id]);
-  useEffect(() => { void load(); }, [load]);
+  // undefined = still loading, null = no longer pending (sent/rejected elsewhere)
+  const item: PendingDraft | null | undefined = pendingQ.data
+    ? pendingQ.data.find((p) => p.draft.id === id) ?? (busy ? fromList?.item : null)
+    : fromList?.item;
+  const product = productsQ.data?.find((p) => p.id === item?.product_id) ?? fromList?.product;
 
-  if (item === undefined) return error ? <ErrorBox error={error} onRetry={load} /> : <div className="pt-4"><SkeletonList rows={3} /></div>;
+  if (item === undefined) {
+    return pendingQ.error
+      ? <ErrorBox error={pendingQ.error} onRetry={() => void pendingQ.refresh()} />
+      : <div className="pt-4"><SkeletonList rows={3} /></div>;
+  }
   if (item === null) {
     return (
       <div className="pt-6">
@@ -61,6 +60,7 @@ export default function InboxDetail() {
       await fn();
       toast(message);
       navigate("/seller/inbox", { replace: true });
+      void refreshPolled(POLL.pending(user!.id));  // badge + lists update at once
     } catch (e) {
       setError(e);
       toast(errorText(e, t), "error");

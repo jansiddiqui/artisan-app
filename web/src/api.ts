@@ -77,7 +77,7 @@ export interface Order { id: string; product_id: string; buyer_id: string; qty: 
 // ------------------------------------------------------------------ errors
 
 export type ErrorKind =
-  | "ai_busy" | "daily_limit" | "rate_limited" | "too_large" | "waking_failed"
+  | "ai_busy" | "ai_credits" | "ai_quota" | "daily_limit" | "rate_limited" | "too_large" | "waking_failed"
   | "network" | "not_found" | "invalid" | "conflict" | "server";
 
 export class ApiError extends Error {
@@ -233,8 +233,15 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
   const data = await res.json().catch(() => null);
   if (res.ok) return data as T;
   const detail = detailText(data) || res.statusText;
+  // The backend sends {code, message, detail}; the code decides what the user is told.
+  const code = (data as { code?: unknown } | null)?.code;
+  const byCode: Record<string, ErrorKind> = {
+    ai_credits_exhausted: "ai_credits", ai_quota: "ai_quota", ai_busy: "ai_busy", ai_error: "ai_busy",
+    daily_limit: "daily_limit",
+  };
   const kind: ErrorKind =
-    res.status === 503 && detail.includes("Daily AI limit") ? "daily_limit"
+    typeof code === "string" && byCode[code] ? byCode[code]
+      : res.status === 503 && detail.includes("Daily AI limit") ? "daily_limit"
       : res.status === 429 ? "rate_limited"
       : res.status === 413 ? "too_large"
       : res.status === 502 || res.status === 503 || res.status === 504 ? "ai_busy"

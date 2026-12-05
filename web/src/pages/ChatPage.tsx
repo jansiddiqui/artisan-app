@@ -1,38 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { Inbox, SendHorizontal } from "lucide-react";
 import { Link, useParams } from "react-router";
-import { api, type ConversationSummary, type MessageView } from "../api";
+import { api, type MessageView } from "../api";
 import type { Key } from "../i18n";
+import { POLL, refreshPolled, usePolled } from "../polling";
 import { useApp } from "../state";
-import { ErrorBox, Thumb, usePolling } from "../ui";
+import { ErrorBox, Thumb } from "../ui";
 
 const CHIPS: Key[] = ["chat.chip_price", "chat.chip_bulk", "chat.chip_delivery"];
 
 /** Chat for both roles. Buyer: own messages + sent replies, can write. Seller: read-only view
- *  (replies are approved in the inbox). Polls every 3 s (buyer) / 5 s (seller). */
+ *  (replies are approved in the inbox). Messages poll every 3 s only while a chat is open. */
 export default function ChatPage() {
   const { id } = useParams();
   const { t, user } = useApp();
   const role = user!.role;
-  const [conv, setConv] = useState<ConversationSummary | null>(null);
-  const [messages, setMessages] = useState<MessageView[] | null>(null);
+  const convQ = usePolled(POLL.conversations(user!.id), () => api.conversations(user!.id), POLL.list);
+  const conv = convQ.data?.find((c) => c.id === id) ?? null;
+  const messagesQ = usePolled(POLL.messages(id!, role), () => api.messages(id!, role), POLL.chat);
+  const messages: MessageView[] | null = messagesQ.loaded ? messagesQ.data ?? null : null;
   const [outbox, setOutbox] = useState<string | null>(null);  // optimistic message being sent
   const [text, setText] = useState("");
-  const [error, setError] = useState<unknown>(null);
+  const [sendError, setSendError] = useState<unknown>(null);
+  const error = sendError ?? (!messagesQ.data ? messagesQ.error : null);
   const bottom = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    api.conversations(user!.id).then((all) => setConv(all.find((c) => c.id === id) ?? null)).catch(setError);
-  }, [user, id]);
-
-  const refresh = async () => {
-    try {
-      setMessages(await api.messages(id!, role));
-    } catch (e) {
-      setError(e);
-    }
-  };
-  usePolling(refresh, role === "buyer" ? 3000 : 5000, [id, role]);
+  const refresh = () => messagesQ.refresh();
+  const setError = setSendError;
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages?.length, outbox]);
 
   async function send(body: string) {
@@ -44,6 +37,7 @@ export default function ChatPage() {
     try {
       await api.sendMessage(id!, msg);  // waits while the AI drafts a reply for the seller
       await refresh();
+      void refreshPolled(POLL.conversations(user!.id));
     } catch (e) {
       setError(e);
       setText(msg);

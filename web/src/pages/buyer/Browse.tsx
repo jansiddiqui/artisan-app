@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart, Search, Store } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { api, listingIn, rupees, type PublicProduct } from "../../api";
+import { POLL, usePolled } from "../../polling";
 import { greetingName, useApp } from "../../state";
-import { Chip, EmptyState, ErrorBox, Heading, SkeletonGrid, Thumb, usePolling } from "../../ui";
+import { Chip, EmptyState, ErrorBox, Heading, SkeletonGrid, Thumb } from "../../ui";
 
 const FAV_KEY = "kc.favourites";
 
@@ -24,20 +25,12 @@ export default function Browse() {
   const { t, lang, user } = useApp();
   const location = useLocation();
   const searchRef = useRef<HTMLInputElement>(null);
-  const [products, setProducts] = useState<PublicProduct[] | null>(null);
+  const productsQ = usePolled(POLL.products, () => api.products(), POLL.list);
+  const products: PublicProduct[] | null = productsQ.loaded ? productsQ.data ?? null : null;
+  const error = !productsQ.data ? productsQ.error : null;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
   const { favs, toggle } = useFavourites();
-
-  usePolling(async () => {
-    try {
-      setProducts(await api.products());
-      setError(null);
-    } catch (e) {
-      setError(e);
-    }
-  }, 30000, []);
 
   // The floating search button focuses the search field.
   const focusRequest = (location.state as { focusSearch?: number } | null)?.focusSearch;

@@ -56,7 +56,41 @@ class ImageInput:
 
 
 class LLMError(RuntimeError):
-    """Raised when all attempts (and the fallback, if any) fail."""
+    """Raised when all attempts (and the fallback, if any) fail.
+
+    `kind` tells the API which clear error to return:
+      credits = billing / prepayment credits used up (402)   -> 503 ai_credits_exhausted
+      quota   = rate or daily quota exceeded (429)           -> 503 ai_quota
+      busy    = overloaded (500/503/504) or timed out        -> 502 ai_busy
+      other   = anything else (bad output, config, 4xx)      -> 502 ai_error
+    """
+
+    def __init__(self, message: str, kind: str = "other") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+_BILLING_MARKERS = ("prepayment credits", "credits are depleted", "billing", "payment required")
+
+
+def error_kind(e: BaseException | None) -> str:
+    """Classify the final Gemini error (see LLMError.kind)."""
+    if e is None:
+        return "other"
+    text = str(e).lower()
+    if isinstance(e, errors.APIError):
+        if e.code == 402 or any(m in text for m in _BILLING_MARKERS):
+            return "credits"
+        if e.code == 429:
+            return "quota"
+        if e.code in (500, 502, 503, 504):
+            return "busy"
+        return "other"
+    if isinstance(e, Exception) and _is_timeout(e):
+        return "busy"
+    if any(m in text for m in _BILLING_MARKERS):
+        return "credits"
+    return "other"
 
 
 @lru_cache
@@ -282,7 +316,7 @@ def _call(
 
     full_error = f"{note}; then {error!r}" if note else repr(error)
     _log_call(node, variant, model, start, usage, ok=False, error=full_error)
-    raise LLMError(f"LLM call '{node}' failed: {full_error}") from error
+    raise LLMError(f"LLM call '{node}' failed: {full_error}", kind=error_kind(error)) from error
 
 
 def _attempts(
@@ -321,6 +355,8 @@ def _attempts(
 def _is_retryable(e: Exception) -> bool:
     if isinstance(e, RuntimeError) and "is not set" in str(e):
         return False  # missing config: retrying won't help
+    if error_kind(e) == "credits":
+        return False  # 402 / credits used up: retrying cannot succeed and keeps billing noise
     if isinstance(e, errors.ClientError):
         if e.code == 429 and "PerDay" in str(e):
             return False  # daily quota used up: retrying within seconds cannot succeed
@@ -329,7 +365,10 @@ def _is_retryable(e: Exception) -> bool:
 
 
 def _should_fallback(e: Exception) -> bool:
-    """Only an overloaded or slow model justifies switching models."""
+    """Only an overloaded or slow model justifies switching models. Never for billing
+    errors: the fallback model uses the same billing account."""
+    if error_kind(e) == "credits":
+        return False
     if isinstance(e, errors.ServerError):
         return e.code in FALLBACK_SERVER_CODES
     return _is_timeout(e)

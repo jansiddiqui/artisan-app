@@ -107,6 +107,18 @@ body::before {
   .glass { background: rgb(255 255 255 / 0.95); }
 }
 
+/* Sticky header once the page has scrolled: frosted, edge to edge, with a hairline. */
+.glass-bar {
+  background: rgb(247 244 239 / 0.72);
+  border-bottom: 1px solid rgb(28 25 23 / 0.06);
+  box-shadow: 0 6px 24px rgb(28 25 23 / 0.06);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-bar { background: rgb(247 244 239 / 0.97); }
+}
+
 /* ------------------------------------------------------------- motion */
 @keyframes shimmer {
   from { background-position: 200% 0; }

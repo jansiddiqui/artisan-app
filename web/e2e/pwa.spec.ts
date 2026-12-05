@@ -34,6 +34,111 @@ async function fakeApi(page: Page, initial: Mode) {
   return state;
 }
 
+test.describe("polling", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("seller home: one shared poller per endpoint, every 10 s, paused while hidden", async ({ page }) => {
+    const seller = { id: "22222222-2222-2222-2222-222222222222", name: "Asha", role: "seller",
+                     preferred_lang: "en", created_at: "2026-12-01T00:00:00Z" };
+    await page.addInitScript((u) => {
+      localStorage.setItem("kc.users", JSON.stringify([u]));
+      localStorage.setItem("kc.currentUser", JSON.stringify(u.id));
+    }, seller);
+
+    const hits: { path: string; at: number }[] = [];
+    await page.route(`${API}/**`, async (route) => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
+      const path = new URL(req.url()).pathname;
+      hits.push({ path, at: await page.evaluate(() => Date.now()).catch(() => 0) });
+      const body = path === "/health" ? { status: "ok" } : [];
+      return route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
+    });
+    const count = (p: string) => hits.filter((h) => h.path === p).length;
+    const PENDING = `/sellers/${seller.id}/pending`;
+    const PRODUCTS = `/sellers/${seller.id}/products`;
+
+    await page.clock.install();
+    await page.goto("/seller");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Namaste, Asha");
+    await page.waitForTimeout(500);
+    // Nav badge + seller home share one /pending poller: one request each at start.
+    expect(count(PENDING)).toBe(1);
+    expect(count(PRODUCTS)).toBe(1);
+    await expect(page.getByTestId("empty-add-product")).toBeVisible(); // empty state offers "Add product"
+
+    for (let s = 0; s < 30; s++) {          // 30 s of (fake) time on seller home
+      await page.clock.fastForward(1_000);
+      await page.waitForTimeout(40);
+    }
+    // t = 0, 10, 20, 30 -> at most 4 requests per endpoint in 30 s (was ~9 /pending before).
+    expect(count(PENDING)).toBeGreaterThanOrEqual(3);
+    expect(count(PENDING)).toBeLessThanOrEqual(4);
+    expect(count(PRODUCTS)).toBeLessThanOrEqual(4);
+    expect(count("/health")).toBe(1);
+    // Never two /pending requests back to back.
+    const times = hits.filter((h) => h.path === PENDING).map((h) => h.at);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(9_000);
+
+    // Hidden tab: no polling at all.
+    const setVisibility = (state: "hidden" | "visible") => page.evaluate((s) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => s });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+    await setVisibility("hidden");
+    const before = hits.length;
+    for (let s = 0; s < 30; s++) {
+      await page.clock.fastForward(1_000);
+      await page.waitForTimeout(20);
+    }
+    expect(hits.length).toBe(before);
+
+    // Visible again: one catch-up request per endpoint, then the normal rhythm.
+    await setVisibility("visible");
+    await page.waitForTimeout(500);
+    expect(hits.slice(before).map((h) => h.path).sort()).toEqual([PENDING, PRODUCTS].sort());
+  });
+});
+
+test.describe("error messages", () => {
+  test.use({ serviceWorkers: "block" });
+  const SAMPLE = new URL("../../backend/scripts/sample.jpg", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+
+  async function sellerOnAddPage(page: Page, analyze: (route: Route) => Promise<void>) {
+    const u = { id: "33333333-3333-3333-3333-333333333333", name: "Asha", role: "seller", preferred_lang: "en", created_at: "2026-12-01T00:00:00Z" };
+    await page.addInitScript((user) => {
+      localStorage.setItem("kc.users", JSON.stringify([user]));
+      localStorage.setItem("kc.currentUser", JSON.stringify(user.id));
+    }, u);
+    await page.route(`${API}/**`, async (route) => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
+      const path = new URL(req.url()).pathname;
+      if (path === "/catalog/analyze") return analyze(route);
+      const body = path === "/health" ? { status: "ok" } : [];
+      return route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
+    });
+    await page.goto("/seller/add");
+    await page.getByTestId("photo-input").setInputFiles(SAMPLE);
+    await page.getByTestId("analyze").click();
+  }
+
+  test("AI credits used up shows the credits message, not 'check your internet'", async ({ page }) => {
+    await sellerOnAddPage(page, (route) => route.fulfill({
+      status: 503, contentType: "application/json", headers: CORS,
+      body: JSON.stringify({ code: "ai_credits_exhausted", message: "AI credits are used up. Please contact the admin." }),
+    }));
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("AI credits are used up");
+    await expect(alert).not.toContainText("internet");
+  });
+
+  test("a real network failure says 'check your internet'", async ({ page }) => {
+    await sellerOnAddPage(page, (route) => route.abort("internetdisconnected"));
+    await expect(page.getByRole("alert")).toContainText("Check your internet");
+  });
+});
+
 test.describe("waking a sleeping backend (Voroa/Render start page)", () => {
   // The service worker would hide these fetches from page.route.
   test.use({ serviceWorkers: "block" });

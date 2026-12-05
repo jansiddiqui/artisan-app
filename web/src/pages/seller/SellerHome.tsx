@@ -1,28 +1,21 @@
-import { useState } from "react";
-import { ChevronRight, ImagePlus, Inbox } from "lucide-react";
-import { Link } from "react-router";
-import { api, listingIn, rupees, type PendingDraft, type Product } from "../../api";
+import { ChevronRight, ImagePlus, Inbox, Plus } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { api, listingIn, rupees } from "../../api";
+import { POLL, usePolled } from "../../polling";
 import { greetingName, useApp } from "../../state";
 import {
-  EmptyState, ErrorBox, Heading, SectionTitle, SkeletonGrid, StatTile, StatusChip, Thumb, timeAgo, usePolling,
+  Button, EmptyState, ErrorBox, Heading, SectionTitle, SkeletonGrid, StatTile, StatusChip, Thumb, timeAgo,
 } from "../../ui";
 
 export default function SellerHome() {
   const { t, user, lang } = useApp();
-  const [products, setProducts] = useState<Product[] | null>(null);
-  const [pending, setPending] = useState<PendingDraft[]>([]);
-  const [error, setError] = useState<unknown>(null);
-
-  usePolling(async () => {
-    try {
-      const [p, d] = await Promise.all([api.sellerProducts(user!.id), api.pending(user!.id)]);
-      setProducts(p);
-      setPending(d);
-      setError(null);
-    } catch (e) {
-      setError(e);
-    }
-  }, 10000, [user?.id]);
+  const navigate = useNavigate();
+  // Shared pollers: the nav badge and the inbox use the same /pending request.
+  const productsQ = usePolled(POLL.sellerProducts(user!.id), () => api.sellerProducts(user!.id), POLL.list);
+  const pendingQ = usePolled(POLL.pending(user!.id), () => api.pending(user!.id), POLL.list);
+  const products = productsQ.loaded ? productsQ.data ?? null : null;
+  const pending = pendingQ.data ?? [];
+  const error = !productsQ.data ? productsQ.error : null;
 
   const byId = Object.fromEntries((products ?? []).map((p) => [p.id, p]));
   const published = products?.filter((p) => p.status === "published").length ?? 0;
@@ -38,7 +31,7 @@ export default function SellerHome() {
         <StatTile value={published} label={t("stat.published")} />
       </div>
 
-      <ErrorBox error={error} />
+      <ErrorBox error={error} onRetry={() => void productsQ.refresh()} />
 
       {pending.length > 0 && (
         <>
@@ -67,7 +60,11 @@ export default function SellerHome() {
       <SectionTitle>{t("home.title")}</SectionTitle>
       {products === null && !error && <SkeletonGrid count={4} />}
       {products?.length === 0 && (
-        <EmptyState icon={<ImagePlus className="h-6 w-6" aria-hidden />} text={t("home.empty")} />
+        <EmptyState icon={<ImagePlus className="h-6 w-6" aria-hidden />} text={t("home.empty")}
+          action={
+            <Button full={false} onClick={() => navigate("/seller/add")} data-testid="empty-add-product">
+              <Plus className="h-5 w-5" aria-hidden /> {t("home.add")}
+            </Button>} />
       )}
       <div className="grid grid-cols-2 gap-3">
         {products?.map((p) => {

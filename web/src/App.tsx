@@ -16,8 +16,9 @@ import InboxDetail from "./pages/seller/InboxDetail";
 import ProductPage from "./pages/seller/ProductPage";
 import SellerHome from "./pages/seller/SellerHome";
 import Settings from "./pages/Settings";
+import { POLL, usePolled } from "./polling";
 import { useApp } from "./state";
-import { IconButton, initialOf, usePolling, WakeBanner } from "./ui";
+import { IconButton, initialOf, WakeBanner } from "./ui";
 
 export default function App() {
   const { user } = useApp();
@@ -73,9 +74,11 @@ function Shell({ children, nav = false, back = false, bare = false, welcome = fa
 function Header({ back, welcome }: { back: boolean; welcome: boolean }) {
   const { user, t } = useApp();
   const navigate = useNavigate();
+  const scrolled = useScrolled();
   return (
-    // Transparent header; a soft fade keeps scrolled content from clashing with the buttons.
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-2 bg-gradient-to-b from-canvas via-canvas/85 to-transparent px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+    // Transparent at the top of the page; frosted glass once content scrolls underneath.
+    <header data-testid="app-header" data-scrolled={scrolled}
+      className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] transition-[background-color,box-shadow] duration-200 ${scrolled ? "glass-bar" : "bg-transparent"}`}>
       <div className="flex items-center gap-2">
         {back ? (
           <IconButton label={t("common.back")} onClick={() => navigate(-1)} data-testid="header-back">
@@ -100,6 +103,17 @@ function Header({ back, welcome }: { back: boolean; welcome: boolean }) {
       </div>
     </header>
   );
+}
+
+function useScrolled(threshold = 4): boolean {
+  const [scrolled, setScrolled] = useState(() => typeof window !== "undefined" && window.scrollY > threshold);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > threshold);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [threshold]);
+  return scrolled;
 }
 
 function LangMenu() {
@@ -140,11 +154,9 @@ function LangMenu() {
 function BottomNav() {
   const { user, t } = useApp();
   const navigate = useNavigate();
-  const [pending, setPending] = useState(0);
-  usePolling(async () => {
-    if (user?.role !== "seller") return;
-    try { setPending((await api.pending(user.id)).length); } catch { /* badge is best-effort */ }
-  }, 5000, [user?.id]);
+  // Same shared poller as seller home and the inbox: no extra /pending requests.
+  const pendingQ = usePolled(user?.role === "seller" ? POLL.pending(user.id) : null, () => api.pending(user!.id), POLL.list);
+  const pending = pendingQ.data?.length ?? 0;
 
   const seller = user?.role === "seller";
   const items: { to: string; icon: ReactNode; label: Key; badge?: number }[] = seller
