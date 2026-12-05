@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Check, Home, Inbox as InboxIcon, Languages, MessageCircle, Plus, Search, Settings as SettingsIcon, Store } from "lucide-react";
+import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router";
 import { api, type Lang, type Role } from "./api";
 import { LANG_LABELS, type Key } from "./i18n";
 import Browse from "./pages/buyer/Browse";
@@ -11,11 +12,12 @@ import ChatPage from "./pages/ChatPage";
 import Onboarding from "./pages/Onboarding";
 import AddProduct from "./pages/seller/AddProduct";
 import Inbox from "./pages/seller/Inbox";
+import InboxDetail from "./pages/seller/InboxDetail";
 import ProductPage from "./pages/seller/ProductPage";
 import SellerHome from "./pages/seller/SellerHome";
 import Settings from "./pages/Settings";
 import { useApp } from "./state";
-import { usePolling, WakeBanner } from "./ui";
+import { IconButton, initialOf, usePolling, WakeBanner } from "./ui";
 
 export default function App() {
   const { user } = useApp();
@@ -23,21 +25,22 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to={home} replace />} />
-      <Route path="/welcome" element={<Shell><Onboarding /></Shell>} />
-      <Route path="/settings" element={<Need><Shell nav><Settings /></Shell></Need>} />
+      <Route path="/welcome" element={<Shell welcome><Onboarding /></Shell>} />
+      <Route path="/settings" element={<Need><Shell nav back><Settings /></Shell></Need>} />
 
       <Route path="/seller" element={<Need role="seller"><Shell nav><SellerHome /></Shell></Need>} />
-      <Route path="/seller/add" element={<Need role="seller"><Shell nav><AddProduct /></Shell></Need>} />
-      <Route path="/seller/products/:id" element={<Need role="seller"><Shell nav><ProductPage /></Shell></Need>} />
+      <Route path="/seller/add" element={<Need role="seller"><Shell back><AddProduct /></Shell></Need>} />
+      <Route path="/seller/products/:id" element={<Need role="seller"><Shell back><ProductPage /></Shell></Need>} />
       <Route path="/seller/inbox" element={<Need role="seller"><Shell nav><Inbox /></Shell></Need>} />
+      <Route path="/seller/inbox/:id" element={<Need role="seller"><Shell back><InboxDetail /></Shell></Need>} />
 
       <Route path="/chats" element={<Need><Shell nav><ChatList /></Shell></Need>} />
-      <Route path="/chats/:id" element={<Need><Shell nav><ChatPage /></Shell></Need>} />
+      <Route path="/chats/:id" element={<Need><Shell back><ChatPage /></Shell></Need>} />
 
       <Route path="/shop" element={<Need role="buyer"><Shell nav><Browse /></Shell></Need>} />
-      <Route path="/shop/:id" element={<Need role="buyer"><Shell nav><ProductDetail /></Shell></Need>} />
-      <Route path="/buy/:id" element={<Need role="buyer"><Shell nav><Buy /></Shell></Need>} />
-      <Route path="/order-done" element={<Need role="buyer"><Shell nav><OrderDone /></Shell></Need>} />
+      <Route path="/shop/:id" element={<Need role="buyer"><Shell bare><ProductDetail /></Shell></Need>} />
+      <Route path="/buy/:id" element={<Need role="buyer"><Shell back><Buy /></Shell></Need>} />
+      <Route path="/order-done" element={<Need role="buyer"><Shell><OrderDone /></Shell></Need>} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
@@ -52,74 +55,136 @@ function Need({ role, children }: { role?: Role; children: ReactNode }) {
   return <>{children}</>;
 }
 
-function Shell({ children, nav = false }: { children: ReactNode; nav?: boolean }) {
-  const { t } = useApp();
+/** Phone-width column. `nav` = floating nav + action button; `back` = back button in the
+ *  header; `bare` = no header (the page draws its own buttons over a hero image). */
+function Shell({ children, nav = false, back = false, bare = false, welcome = false }:
+  { children: ReactNode; nav?: boolean; back?: boolean; bare?: boolean; welcome?: boolean }) {
   return (
-    <div className="mx-auto flex min-h-dvh max-w-[480px] flex-col bg-cream shadow-[0_0_40px_rgba(0,0,0,0.06)]">
-      <header className="sticky top-0 z-10 flex items-center justify-between bg-clay-600 px-4 py-3 text-white">
-        <div className="flex items-center gap-2">
-          <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-lg ring-2 ring-white/40" />
-          <span className="text-lg font-bold">{t("app.name")}</span>
-        </div>
-        <LangSwitch />
-      </header>
+    <div className="relative mx-auto flex min-h-dvh max-w-[480px] flex-col">
+      {!bare && <Header back={back} welcome={welcome} />}
       <WakeBanner />
-      <main className={`flex-1 px-4 pt-4 ${nav ? "pb-28" : "pb-8"}`}>{children}</main>
+      <main className={`flex-1 ${bare ? "" : "px-4 pt-2"} ${nav ? "pb-32" : "pb-28"}`}>{children}</main>
       {nav && <BottomNav />}
     </div>
   );
 }
 
-function LangSwitch() {
-  const { lang, setLang, t } = useApp();
+function Header({ back, welcome }: { back: boolean; welcome: boolean }) {
+  const { user, t } = useApp();
+  const navigate = useNavigate();
   return (
-    <select aria-label={t("lang.label")} value={lang} data-testid="lang-switch"
-      onChange={(e) => setLang(e.target.value as Lang)}
-      className="rounded-lg bg-white/15 px-2 py-2 text-base font-semibold text-white outline-none">
-      {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
-        <option key={l} value={l} className="text-stone-900">{LANG_LABELS[l]}</option>
-      ))}
-    </select>
+    // Transparent header; a soft fade keeps scrolled content from clashing with the buttons.
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-2 bg-gradient-to-b from-canvas via-canvas/85 to-transparent px-4 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <div className="flex items-center gap-2">
+        {back ? (
+          <IconButton label={t("common.back")} onClick={() => navigate(-1)} data-testid="header-back">
+            <ArrowLeft className="h-5 w-5" aria-hidden />
+          </IconButton>
+        ) : welcome || !user ? (
+          <img src="/favicon.svg" alt={t("app.name")} className="h-12 w-12 rounded-2xl shadow-soft" />
+        ) : (
+          <button onClick={() => navigate("/settings")} aria-label={t("header.profile")}
+            className="glass flex h-12 w-12 items-center justify-center rounded-full text-lg font-medium text-ink">
+            {initialOf(user.name)}
+          </button>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <LangMenu />
+        {user && !welcome && (
+          <IconButton label={t("nav.settings")} onClick={() => navigate("/settings")} data-testid="header-settings">
+            <SettingsIcon className="h-5 w-5" aria-hidden />
+          </IconButton>
+        )}
+      </div>
+    </header>
+  );
+}
+
+function LangMenu() {
+  const { lang, setLang, t } = useApp();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <IconButton label={`${t("lang.label")}: ${LANG_LABELS[lang]}`} aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)} data-testid="lang-switch">
+        <Languages className="h-5 w-5" aria-hidden />
+      </IconButton>
+      {open && (
+        <div role="menu" className="glass pop absolute right-0 top-14 z-40 w-44 rounded-3xl p-1.5">
+          {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
+            <button key={l} role="menuitemradio" aria-checked={lang === l}
+              onClick={() => { setLang(l); setOpen(false); }}
+              className="flex min-h-12 w-full items-center justify-between rounded-full px-4 text-left text-base text-ink hover:bg-white/70">
+              {LANG_LABELS[l]}
+              {lang === l && <Check className="h-4 w-4 text-clay-600" aria-hidden />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 function BottomNav() {
   const { user, t } = useApp();
+  const navigate = useNavigate();
   const [pending, setPending] = useState(0);
   usePolling(async () => {
     if (user?.role !== "seller") return;
     try { setPending((await api.pending(user.id)).length); } catch { /* badge is best-effort */ }
   }, 5000, [user?.id]);
 
-  const items: { to: string; icon: string; label: Key; badge?: number }[] =
-    user?.role === "seller"
-      ? [
-          { to: "/seller", icon: "🏠", label: "nav.home" },
-          { to: "/seller/inbox", icon: "📥", label: "nav.inbox", badge: pending },
-          { to: "/chats", icon: "💬", label: "nav.chats" },
-          { to: "/settings", icon: "⚙️", label: "nav.settings" },
-        ]
-      : [
-          { to: "/shop", icon: "🛍️", label: "nav.shop" },
-          { to: "/chats", icon: "💬", label: "nav.chats" },
-          { to: "/settings", icon: "⚙️", label: "nav.settings" },
-        ];
+  const seller = user?.role === "seller";
+  const items: { to: string; icon: ReactNode; label: Key; badge?: number }[] = seller
+    ? [
+        { to: "/seller", icon: <Home className="h-5 w-5" aria-hidden />, label: "nav.home" },
+        { to: "/seller/inbox", icon: <InboxIcon className="h-5 w-5" aria-hidden />, label: "nav.inbox", badge: pending },
+        { to: "/chats", icon: <MessageCircle className="h-5 w-5" aria-hidden />, label: "nav.chats" },
+      ]
+    : [
+        { to: "/shop", icon: <Store className="h-5 w-5" aria-hidden />, label: "nav.shop" },
+        { to: "/chats", icon: <MessageCircle className="h-5 w-5" aria-hidden />, label: "nav.chats" },
+      ];
 
   return (
-    <nav className="fixed bottom-0 left-1/2 z-10 flex w-full max-w-[480px] -translate-x-1/2 border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)]">
-      {items.map((it) => (
-        <NavLink key={it.to} to={it.to} end={it.to === "/seller" || it.to === "/shop"} data-testid={`nav-${it.label}`}
-          className={({ isActive }) =>
-            `relative flex min-h-16 flex-1 flex-col items-center justify-center text-sm font-semibold ${isActive ? "text-clay-700" : "text-stone-500"}`}>
-          <span className="text-2xl leading-none">{it.icon}</span>
-          <span>{t(it.label)}</span>
-          {!!it.badge && (
-            <span className="absolute right-[22%] top-1.5 min-w-6 rounded-full bg-red-600 px-1.5 text-center text-sm text-white">
-              {it.badge}
-            </span>
-          )}
-        </NavLink>
-      ))}
-    </nav>
+    <div className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[480px] items-center gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <nav aria-label="Main" className="glass flex flex-1 items-center gap-1 rounded-full p-1.5">
+        {items.map((it) => (
+          <NavLink key={it.to} to={it.to} end={it.to === "/seller" || it.to === "/shop"} data-testid={`nav-${it.label}`}
+            className={({ isActive }) =>
+              `relative flex min-h-12 flex-1 items-center justify-center gap-1.5 rounded-full px-2 text-[14px] font-medium transition ${isActive ? "bg-ink text-white" : "text-ink hover:bg-white/60"}`}>
+            {it.icon}
+            <span className="truncate">{t(it.label)}</span>
+            {!!it.badge && (
+              <span className="absolute -top-1 right-1 min-w-5 rounded-full bg-clay-600 px-1.5 text-center text-[12px] font-semibold leading-5 text-white ring-2 ring-white">
+                {it.badge}
+              </span>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+      {seller ? (
+        <button aria-label={t("home.add")} onClick={() => navigate("/seller/add")} data-testid="fab-add"
+          className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-ink text-white shadow-float transition active:scale-95">
+          <Plus className="h-7 w-7" aria-hidden />
+        </button>
+      ) : (
+        <button aria-label={t("shop.search")} onClick={() => navigate("/shop", { state: { focusSearch: Date.now() } })} data-testid="fab-search"
+          className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-ink text-white shadow-float transition active:scale-95">
+          <Search className="h-6 w-6" aria-hidden />
+        </button>
+      )}
+    </div>
   );
 }

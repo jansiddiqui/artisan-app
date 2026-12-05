@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,27 +6,24 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(here, "..", "screenshots");
 const SAMPLE = path.join(here, "..", "..", "backend", "scripts", "sample.jpg");
 
-/** Full-page screenshot with all images loaded and the fixed bottom nav placed at the end
- *  (otherwise it is painted over the middle of a tall page). */
-async function shot(page: Page, name: string) {
+/** Phone-viewport screenshot (what a user sees), after images and fonts have loaded.
+ *  By default from the top of the page; pass `at` to scroll an element into view first. */
+async function shot(page: Page, name: string, at?: Locator) {
   await page.evaluate(async () => {
     const imgs = [...document.images];
     imgs.forEach((i) => { i.loading = "eager"; });
     await Promise.all(imgs.map((i) => (i.complete && i.naturalWidth) ? null
       : new Promise((done) => { i.addEventListener("load", done); i.addEventListener("error", done); setTimeout(done, 8000); })));
+    await document.fonts.ready;
   });
-  // Tailwind 4 centres the nav with the CSS `translate` property, so reset that too.
-  const style = await page.addStyleTag({
-    content: "nav { position: static !important; translate: none !important; transform: none !important; }"
-      + " header { position: static !important; }",
-  });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
-  await style.evaluate((el) => el.remove());
+  if (at) await at.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  else await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(350); // let entrance transitions settle
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
 async function switchTo(page: Page, name: string) {
-  await page.getByTestId("nav-nav.settings").click();
+  await page.getByTestId("header-settings").click();
   await page.getByTestId(`switch-${name}`).click();
 }
 
@@ -47,16 +44,17 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page).toHaveURL(/\/seller$/);
 
   // ---------------------------------------------------------------- add product
-  await page.getByTestId("add-product").click();
+  await page.getByTestId("fab-add").click();
   await page.getByTestId("photo-input").setInputFiles(SAMPLE);
   await expect(page.getByTestId("photo-preview")).toBeVisible();
   await shot(page, "02-add-photo");
   await page.getByTestId("analyze").click();
   await expect(page.getByTestId("loading")).toBeVisible();
+  await shot(page, "03-ai-progress");
   await expect(page.getByTestId("attributes")).toBeVisible({ timeout: 60_000 });
   const productId = page.url().split("/").pop()!;
   await expect(page.getByTestId("attributes")).toContainText("Seen in photo");
-  await shot(page, "03-what-the-ai-saw");
+  await shot(page, "04-what-the-ai-saw");
 
   await page.getByTestId("saw-continue").click();
   await page.getByTestId("answer-0").fill("terracotta clay");
@@ -66,20 +64,23 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await page.getByTestId("discount").fill("15");
   await page.getByTestId("add-tier").click();
   await page.getByTestId("delivery").fill("5-7 days");
-  await shot(page, "04-questions-and-pricing");
+  await shot(page, "05-your-details");
+  await shot(page, "06-pricing-floor", page.getByTestId("floor"));
   await page.getByTestId("generate").click();
   await expect(page.getByTestId("verified")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("edit-title")).toHaveValue(/Terracotta Clay/i);
-  await shot(page, "05-review-listing");
+  await shot(page, "07-review-listing");
   await page.getByTestId("publish").click();
   await expect(page.getByTestId("review-note")).toBeVisible();
+  await expect(page.getByTestId("toast")).toContainText("Published");
 
-  await page.getByTestId("nav-nav.home").click();
+  await page.getByTestId("header-back").click();
+  await expect(page).toHaveURL(/\/seller$/);
   await expect(page.getByTestId("product-row").first()).toContainText("Published");
-  await shot(page, "06-seller-home");
+  await shot(page, "08-seller-home");
 
   // ---------------------------------------------------------------- buyer (Hindi UI)
-  await page.getByTestId("nav-nav.settings").click();
+  await page.getByTestId("header-settings").click();
   await page.getByTestId("add-user").click();
   await page.getByTestId("onb-lang-hi").click();
   await page.getByTestId("onb-name").fill(buyer);
@@ -87,11 +88,11 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await page.getByTestId("onb-start").click();
   await expect(page).toHaveURL(/\/shop$/);
   await expect(page.getByTestId("shop-card").first()).toBeVisible();
-  await shot(page, "07-buyer-shop-hindi");
+  await shot(page, "09-buyer-shop-hindi");
 
   await page.goto(`/shop/${productId}`);
   await expect(page.getByTestId("product-title")).toContainText("Terracotta Clay");
-  await shot(page, "08-product-detail");
+  await shot(page, "10-product-detail");
 
   await page.getByTestId("chat-offer").click();
   await expect(page).toHaveURL(/\/chats\//);
@@ -100,18 +101,23 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await page.getByTestId("chat-send").click();
   await expect(page.getByTestId("waiting")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("chat-product")).toBeVisible({ timeout: 15_000 });
-  await shot(page, "09-buyer-chat-waiting");
+  await shot(page, "11-buyer-chat-waiting");
 
   // ---------------------------------------------------------------- seller approves
   await switchTo(page, seller);
   await expect(page.getByTestId("pending-banner")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("nav-nav.inbox").click();
-  const card = page.getByTestId("draft-card").first();
-  await expect(card.getByTestId("buyer-text")).toContainText("500");
+  // Lists poll every 5 s, so a single failed refresh (flaky DB connection) recovers by itself.
+  await expect(page.getByTestId("inbox-item").first()).toBeVisible({ timeout: 20_000 });
+  await shot(page, "12-seller-inbox");
+  await page.getByTestId("inbox-item").first().click();
+  const card = page.getByTestId("draft-card");
+  await expect(card.getByTestId("buyer-text")).toContainText("500", { timeout: 20_000 });
   await expect(card.getByTestId("option-0")).toContainText("680"); // policy counter, never below 650
-  await shot(page, "10-seller-inbox");
-  await card.getByTestId("approve-0").click();
-  await expect(page.getByRole("status")).toContainText("Reply sent");
+  await shot(page, "13-reply-detail");
+  await page.getByTestId("send-reply").click();
+  await expect(page.getByTestId("toast")).toContainText("Reply sent");
+  await expect(page).toHaveURL(/\/seller\/inbox$/);
 
   // ---------------------------------------------------------------- buyer sees the reply
   await switchTo(page, buyer);
@@ -119,7 +125,7 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page.getByTestId("msg-seller")).toContainText("680", { timeout: 15_000 });
   await expect(page.getByTestId("waiting")).toHaveCount(0);
   await expect(page.getByTestId("chat-product")).toBeVisible({ timeout: 15_000 });
-  await shot(page, "11-buyer-chat-reply");
+  await shot(page, "14-buyer-chat-reply");
 
   // ---------------------------------------------------------------- mock order
   await page.goto(`/buy/${productId}`);
@@ -127,5 +133,5 @@ test("seller lists a product, buyer makes an offer, seller approves, buyer sees 
   await expect(page.getByTestId("total")).toContainText("1,600");
   await page.getByTestId("place-order").click();
   await expect(page.getByTestId("order-done")).toBeVisible();
-  await shot(page, "12-order-placed");
+  await shot(page, "15-order-placed");
 });

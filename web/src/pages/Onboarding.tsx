@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { ArrowRight, Palette, ShoppingBag } from "lucide-react";
 import { useNavigate } from "react-router";
 import { api, type Lang, type Role } from "../api";
 import { LANG_LABELS } from "../i18n";
 import { useApp } from "../state";
-import { Button, ErrorBox, Field, inputCls } from "../ui";
+import { Button, Chip, ErrorBox, Field, Heading, inputCls } from "../ui";
 
 export default function Onboarding() {
   const { t, lang, setLang, signIn } = useApp();
@@ -32,54 +33,61 @@ export default function Onboarding() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">{t("onb.title")}</h1>
-        <p className="mt-1 text-lg text-stone-600">{t("onb.subtitle")}</p>
-      </div>
+    <div className="rise space-y-7 pt-4">
+      <Heading title={`${t("onb.hello")} 🙏`} sub={t("onb.welcome")} className="text-[34px]" />
+      <p className="-mt-3 text-base text-muted">{t("app.tagline")}</p>
 
-      <div>
-        <p className="mb-2 text-base font-semibold">{t("onb.lang")}</p>
-        <div className="grid grid-cols-3 gap-2">
+      <section aria-labelledby="onb-lang">
+        <p id="onb-lang" className="mb-2.5 text-[15px] font-medium">{t("onb.lang")}</p>
+        <div className="flex flex-wrap gap-2">
           {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
-            <button key={l} onClick={() => setLang(l)} data-testid={`onb-lang-${l}`}
-              className={`min-h-12 rounded-xl border-2 text-lg font-semibold ${lang === l ? "border-clay-600 bg-clay-50 text-clay-800" : "border-stone-200 bg-white"}`}>
+            <Chip key={l} active={lang === l} onClick={() => setLang(l)} data-testid={`onb-lang-${l}`} className="px-5 text-base">
               {LANG_LABELS[l]}
-            </button>
+            </Chip>
           ))}
         </div>
-      </div>
+      </section>
 
       <Field label={t("onb.name")}>
         <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)}
           placeholder={t("onb.name_ph")} data-testid="onb-name" autoComplete="name" />
       </Field>
 
-      <div>
-        <p className="mb-2 text-base font-semibold">{t("onb.role")}</p>
+      <section aria-labelledby="onb-role">
+        <p id="onb-role" className="mb-2.5 text-[15px] font-medium">{t("onb.role")}</p>
         <div className="grid grid-cols-2 gap-3">
-          <RoleCard icon="🧑‍🎨" title={t("onb.seller")} hint={t("onb.seller_hint")}
+          <RoleCard icon={<Palette className="h-9 w-9" aria-hidden />} tint="from-clay-100 to-amber-50"
+            title={t("onb.seller")} hint={t("onb.seller_hint")}
             selected={role === "seller"} onClick={() => setRole("seller")} testId="onb-role-seller" />
-          <RoleCard icon="🛍️" title={t("onb.buyer")} hint={t("onb.buyer_hint")}
+          <RoleCard icon={<ShoppingBag className="h-9 w-9" aria-hidden />} tint="from-stone-200 to-stone-50"
+            title={t("onb.buyer")} hint={t("onb.buyer_hint")}
             selected={role === "buyer"} onClick={() => setRole("buyer")} testId="onb-role-buyer" />
         </div>
-      </div>
+      </section>
 
-      {problem && <p role="alert" className="text-base font-semibold text-red-700">{problem}</p>}
+      {problem && <p role="alert" className="text-[15px] font-medium text-bad-700">{problem}</p>}
       <ErrorBox error={error} />
-      <Button onClick={start} disabled={busy} data-testid="onb-start">{t("onb.start")}</Button>
+      <Button onClick={start} disabled={busy} data-testid="onb-start" className="text-lg">
+        {t("onb.start")} <ArrowRight className="h-5 w-5" aria-hidden />
+      </Button>
     </div>
   );
 }
 
-function RoleCard({ icon, title, hint, selected, onClick, testId }:
-  { icon: string; title: string; hint: string; selected: boolean; onClick: () => void; testId: string }) {
+function RoleCard({ icon, tint, title, hint, selected, onClick, testId }: {
+  icon: React.ReactNode; tint: string; title: string; hint: string;
+  selected: boolean; onClick: () => void; testId: string;
+}) {
   return (
     <button onClick={onClick} data-testid={testId} aria-pressed={selected}
-      className={`flex flex-col items-center gap-2 rounded-2xl border-4 bg-white p-4 text-center ${selected ? "border-clay-600" : "border-transparent ring-1 ring-stone-200"}`}>
-      <span className="text-6xl" aria-hidden>{icon}</span>
-      <span className="text-lg font-bold leading-tight">{title}</span>
-      <span className="text-sm text-stone-500">{hint}</span>
+      className={`flex flex-col items-start gap-3 rounded-card bg-white p-3 text-left shadow-soft transition active:scale-[0.98] ${selected ? "ring-2 ring-ink" : "ring-1 ring-black/[0.04]"}`}>
+      <span className={`flex aspect-[4/3] w-full items-center justify-center rounded-[18px] bg-gradient-to-br ${tint} text-ink`}>
+        {icon}
+      </span>
+      <span className="px-1 pb-1">
+        <span className="block text-base font-medium leading-snug text-ink">{title}</span>
+        <span className="mt-0.5 block text-sm text-muted">{hint}</span>
+      </span>
     </button>
   );
 }

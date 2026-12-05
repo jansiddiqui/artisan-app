@@ -1,25 +1,136 @@
 @import "tailwindcss";
 
-/* Terracotta brand colours: bg-clay-600 etc. */
+/* =====================================================================
+   Kaarigar Connect design tokens (the single source for colours, type,
+   radii and shadows). Tailwind utilities are generated from @theme:
+   bg-canvas, text-ink, text-muted, bg-clay-600, rounded-card, shadow-soft…
+   ===================================================================== */
 @theme {
+  /* surfaces + text */
+  --color-canvas: #f7f4ef;        /* warm off-white page */
+  --color-surface: #ffffff;       /* cards */
+  --color-ink: #1c1917;           /* near-black text + primary buttons */
+  --color-ink-soft: #292524;
+  --color-muted: #6b635b;         /* secondary text: 5.9:1 on white, 5.4:1 on canvas */
+  --color-faint: #a8a29e;         /* decorative only, never for text */
+  --color-line: #ebe5dc;          /* hairlines, input borders */
+
+  /* accent: terracotta, used sparingly (prices, active, highlights) */
   --color-clay-50: #fdf6f1;
   --color-clay-100: #f9e6d8;
   --color-clay-200: #f1c9ad;
   --color-clay-300: #e6a37b;
   --color-clay-500: #cc6a3a;
-  --color-clay-600: #b4532a;
+  --color-clay-600: #b4532a;      /* 4.9:1 on white */
   --color-clay-700: #933f20;
   --color-clay-800: #74331d;
-  --color-cream: #fbf6ee;
+
+  /* status */
+  --color-ok-50: #ecfdf3;
+  --color-ok-700: #15803d;
+  --color-warn-50: #fff8eb;
+  --color-warn-200: #fde4b0;
+  --color-warn-800: #92400e;
+  --color-bad-50: #fef2f2;
+  --color-bad-700: #b91c1c;
+
+  /* type: Latin first, then Indic scripts (each only loads for its own characters) */
+  --font-sans: "Inter", "Noto Sans Devanagari", "Noto Sans Gurmukhi", system-ui, sans-serif;
+
+  /* shape + depth */
+  --radius-card: 24px;
+  --shadow-soft: 0 1px 2px rgb(28 25 23 / 0.04), 0 8px 24px rgb(28 25 23 / 0.06);
+  --shadow-float: 0 12px 40px rgb(28 25 23 / 0.14);
 }
 
-html, body {
-  background: var(--color-cream);
-  color: #1c1917;
-  font-size: 17px;
+/* ---------------------------------------------------------------- base */
+html {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
+  text-rendering: optimizeLegibility;
 }
+
+/* Devanagari and Gurmukhi need more room for matras above/below the line. */
+html:lang(hi), html:lang(pa) { line-height: 1.7; }
+html:lang(hi) h1, html:lang(pa) h1, html:lang(hi) .heading, html:lang(pa) .heading { line-height: 1.35; }
 
 body {
-  font-family: system-ui, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gurmukhi", sans-serif;
+  min-height: 100dvh;
+  background: var(--color-canvas);
 }
+
+/* Very soft warm gradient blobs behind everything. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(38rem 26rem at 110% -5%, rgb(241 201 173 / 0.45), transparent 70%),
+    radial-gradient(30rem 24rem at -20% 30%, rgb(253 228 176 / 0.35), transparent 70%),
+    radial-gradient(34rem 30rem at 60% 115%, rgb(230 163 123 / 0.18), transparent 70%);
+}
+
+/* Keyboard focus is always visible. */
+:focus-visible {
+  outline: 3px solid var(--color-clay-600);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------- glass */
+.glass {
+  background: rgb(255 255 255 / 0.68);
+  border: 1px solid rgb(255 255 255 / 0.75);
+  box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+/* Fallback for browsers without backdrop-filter: nearly opaque, still readable. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass { background: rgb(255 255 255 / 0.95); }
+}
+
+/* ------------------------------------------------------------- motion */
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.skeleton {
+  border-radius: 14px;
+  background: linear-gradient(90deg, #ece6dd 25%, #f6f2ec 50%, #ece6dd 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+/* Page entrance: opacity only. A transform here would make every position:fixed child
+   (sticky action bars) position itself relative to the page instead of the screen. */
+@keyframes rise {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.rise { animation: rise 0.25s ease-out both; }
+
+/* Small floating things (toasts, menus, pills) may slide in. */
+@keyframes pop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.pop { animation: pop 0.22s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Hide scrollbars on horizontal chip rows (still scrollable). */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

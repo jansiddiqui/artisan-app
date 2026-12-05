@@ -12,6 +12,10 @@
     "test:pwa": "playwright test -c playwright.pwa.config.ts"
   },
   "dependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@fontsource/noto-sans-devanagari": "5.3.0",
+    "@fontsource/noto-sans-gurmukhi": "5.3.0",
+    "lucide-react": "1.88.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router": "7.18.7"

@@ -15,6 +15,7 @@ export default defineConfig({
     baseURL: WEB,
     channel: "msedge", // uses the installed Edge; run `npx playwright install chromium` and remove this line to use Chromium
     viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2, // crisp phone screenshots
     trace: "retain-on-failure",
   },
   webServer: [

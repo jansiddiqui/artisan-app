@@ -1,7 +1,7 @@
 // App-wide state: current user, saved users (for "switch user" in demos) and UI language.
 // Stored in localStorage; every access is wrapped because storage can be unavailable.
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Lang, User } from "./api";
 import { translate, type Key } from "./i18n";
 
@@ -48,6 +48,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => load<Lang>(K_LANG, "en"));
 
   const user = users.find((u) => u.id === currentId) ?? null;
+
+  // <html lang> drives Indic line-height and screen-reader pronunciation.
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);

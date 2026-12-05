@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { ChevronDown, CircleSlash, Eye, Lock, Plus, Scissors, ShieldCheck, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { useNavigate, useParams } from "react-router";
 import { api, rupees, type ArtisanFacts, type Attribute, type Listing, type Product } from "../../api";
 import type { Key } from "../../i18n";
 import { useApp } from "../../state";
-import { Badge, Button, Card, ErrorBox, Field, inputCls, LoadingSteps, PageTitle, Spinner, Thumb } from "../../ui";
+import {
+  AiProgress, Button, Card, ErrorBox, errorText, Field, Heading, inputCls, Segmented, SkeletonList, StatTile,
+  StatusChip, StepIndicator, StickyBar, Thumb, useToast, type Tone,
+} from "../../ui";
 
 /** A seller's product: "what the AI saw" -> questions + pricing -> generate -> review/edit/publish. */
 export default function ProductPage() {
@@ -35,27 +39,39 @@ export default function ProductPage() {
     }
   }
 
-  if (!product) return error ? <ErrorBox error={error} onRetry={load} /> : <Spinner />;
+  if (!product) return error ? <ErrorBox error={error} onRetry={load} /> : <div className="pt-4"><SkeletonList rows={3} /></div>;
   const attrs = product.attributes?.attributes ?? [];
 
   if (product.listing?.en) return <Review product={product} onChange={setProduct} />;
-  if (stage === "generating") return <LoadingSteps steps={[t("load.gen1"), t("load.gen2"), t("load.gen3")]} />;
+  if (stage === "generating") {
+    return (
+      <div>
+        <StepIndicator current={4} />
+        <AiProgress image={product.image_url} steps={[t("load.gen1"), t("load.gen2"), t("load.gen3")]} />
+      </div>
+    );
+  }
+
+  if (stage === "saw") {
+    return (
+      <div className="rise">
+        <StepIndicator current={2} />
+        <Heading title={t("saw.title")} sub={t("saw.sub")} />
+        <Thumb src={product.image_url} className="mt-5 aspect-[4/3] w-full rounded-card shadow-soft" />
+        <AttributesView attributes={attrs} />
+        <StickyBar>
+          <Button onClick={() => setStage("details")} data-testid="saw-continue">{t("common.continue")}</Button>
+        </StickyBar>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-4">
-      <PageTitle back>{stage === "saw" ? t("saw.title") : t("facts.title")}</PageTitle>
-      {stage === "saw" ? (
-        <>
-          <Thumb src={product.image_url} className="aspect-square w-full" />
-          <AttributesView attributes={attrs} />
-          <Button onClick={() => setStage("details")} data-testid="saw-continue">{t("common.continue")}</Button>
-        </>
-      ) : (
-        <>
-          <ErrorBox error={error} />
-          <DetailsForm questions={product.attributes?.questions_for_artisan ?? []} onSubmit={generate} />
-        </>
-      )}
+    <div className="rise">
+      <StepIndicator current={3} />
+      <Heading title={t("facts.title")} sub={t("facts.sub")} />
+      <ErrorBox error={error} />
+      <DetailsForm questions={product.attributes?.questions_for_artisan ?? []} onSubmit={generate} />
     </div>
   );
 }
@@ -73,25 +89,41 @@ const ATTR_LABELS: Record<string, Record<"en" | "hi" | "pa", string>> = {
   possible_uses: { en: "Possible uses", hi: "संभावित उपयोग", pa: "ਸੰਭਾਵੀ ਵਰਤੋਂ" },
 };
 
+const PROV: Record<Attribute["provenance"], { tone: Tone; label: Key; icon: React.ReactNode }> = {
+  visible: { tone: "green", label: "saw.visible", icon: <Eye className="h-3.5 w-3.5" aria-hidden /> },
+  inferred: { tone: "amber", label: "saw.inferred", icon: <Sparkles className="h-3.5 w-3.5" aria-hidden /> },
+  unknown: { tone: "grey", label: "saw.unknown", icon: <CircleSlash className="h-3.5 w-3.5" aria-hidden /> },
+};
+
+const CHIP_TONES: Record<Attribute["provenance"], string> = {
+  visible: "bg-ok-50 ring-green-200",
+  inferred: "bg-warn-50 ring-warn-200",
+  unknown: "bg-stone-100 ring-stone-200",
+};
+
 function AttributesView({ attributes }: { attributes: Attribute[] }) {
   const { t, lang } = useApp();
-  const tone = { visible: "green", inferred: "yellow", unknown: "grey" } as const;
-  const label: Record<string, Key> = { visible: "saw.visible", inferred: "saw.inferred", unknown: "saw.unknown" };
   return (
-    <Card>
-      <p className="mb-3 text-base text-stone-600">{t("saw.intro")}</p>
-      <ul className="divide-y divide-stone-100" data-testid="attributes">
+    <div data-testid="attributes" className="mt-5">
+      <div className="flex flex-wrap items-center gap-2" aria-label={t("saw.legend")}>
+        {(["visible", "inferred", "unknown"] as const).map((p) => (
+          <StatusChip key={p} tone={PROV[p].tone} icon={PROV[p].icon}>{t(PROV[p].label)}</StatusChip>
+        ))}
+      </div>
+      <p className="mt-2.5 text-[15px] text-muted">{t("saw.intro")}</p>
+      <ul className="mt-4 flex flex-wrap gap-2">
         {attributes.map((a) => (
-          <li key={a.name} className="flex items-start justify-between gap-3 py-2.5">
-            <div className="min-w-0">
-              <p className="text-sm text-stone-500">{ATTR_LABELS[a.name]?.[lang] ?? a.name.replace(/_/g, " ")}</p>
-              <p className={`text-lg ${a.provenance === "unknown" ? "text-stone-400" : "font-semibold"}`}>{a.value}</p>
-            </div>
-            <Badge tone={tone[a.provenance]}>{t(label[a.provenance])}</Badge>
+          <li key={a.name} className={`rounded-[18px] px-3.5 py-2 ring-1 ${CHIP_TONES[a.provenance]}`}>
+            <span className="flex items-center gap-1 text-[12px] font-medium text-muted">
+              {PROV[a.provenance].icon}
+              {ATTR_LABELS[a.name]?.[lang] ?? a.name.replace(/_/g, " ")}
+              <span className="sr-only">({t(PROV[a.provenance].label)})</span>
+            </span>
+            <span className={`block text-[15px] ${a.provenance === "unknown" ? "text-muted" : "font-medium text-ink"}`}>{a.value}</span>
           </li>
         ))}
       </ul>
-    </Card>
+    </div>
   );
 }
 
@@ -140,10 +172,10 @@ function DetailsForm({ questions, onSubmit }: { questions: string[]; onSubmit: (
 
   const num = { inputMode: "decimal" as const, type: "number", min: 0 };
   return (
-    <div className="space-y-5">
+    <div className="mt-5 space-y-4">
       {questions.length > 0 && (
         <Card className="space-y-4">
-          <p className="text-stone-600">{t("facts.intro")}</p>
+          <p className="text-[15px] text-muted">{t("facts.intro")}</p>
           {questions.map((q, i) => (
             <Field key={i} label={q} hint={t("common.optional")}>
               <input className={inputCls} value={answers[i]} data-testid={`answer-${i}`}
@@ -153,20 +185,33 @@ function DetailsForm({ questions, onSubmit }: { questions: string[]; onSubmit: (
         </Card>
       )}
 
-      <Card className="space-y-4">
-        <h2 className="text-xl font-bold">{t("facts.pricing")}</h2>
+      <Card>
+        <h2 className="mb-3 text-lg font-medium">{t("facts.pricing")}</h2>
         <Field label={t("facts.price")}>
           <input className={inputCls} {...num} value={price} onChange={(e) => setPrice(e.target.value)} data-testid="price" />
         </Field>
-        <Field label={t("facts.floor")} hint={`🔒 ${t("facts.floor_hint")}`}>
+      </Card>
+
+      <Card className="bg-stone-50 ring-stone-200">
+        <div className="mb-3 flex items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-ink text-white"><Lock className="h-5 w-5" aria-hidden /></span>
+          <div className="min-w-0">
+            <h2 className="text-lg font-medium leading-snug">{t("facts.floor_title")}</h2>
+            <p className="text-sm font-medium text-muted">{t("facts.private")}</p>
+          </div>
+        </div>
+        <Field label={t("facts.floor")} hint={t("facts.floor_hint")}>
           <input className={inputCls} {...num} value={floor} onChange={(e) => setFloor(e.target.value)} data-testid="floor" />
         </Field>
+      </Card>
+
+      <Card className="space-y-4">
+        <h2 className="text-lg font-medium">{t("facts.discounts")}</h2>
         <Field label={t("facts.discount")}>
           <input className={inputCls} {...num} max={100} value={discount} onChange={(e) => setDiscount(e.target.value)} data-testid="discount" />
         </Field>
-
         <div>
-          <p className="mb-2 font-semibold">{t("facts.bulk")}</p>
+          <p className="mb-2 text-[15px] font-medium">{t("facts.bulk")}</p>
           {tiers.map((row, i) => (
             <div key={i} className="mb-2 flex items-end gap-2">
               <Field label={t("facts.bulk_min")}>
@@ -177,27 +222,38 @@ function DetailsForm({ questions, onSubmit }: { questions: string[]; onSubmit: (
                 <input className={inputCls} {...num} max={100} value={row.discount_pct} data-testid={`tier-pct-${i}`}
                   onChange={(e) => setTiers(tiers.map((r, j) => (j === i ? { ...r, discount_pct: e.target.value } : r)))} />
               </Field>
-              <button aria-label="remove" onClick={() => setTiers(tiers.filter((_, j) => j !== i))}
-                className="mb-1 h-12 w-12 shrink-0 rounded-xl text-2xl text-red-700 active:bg-red-50">✕</button>
+              <button aria-label={t("common.close")} onClick={() => setTiers(tiers.filter((_, j) => j !== i))}
+                className="mb-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-bad-700 hover:bg-bad-50">
+                <Trash2 className="h-5 w-5" aria-hidden />
+              </button>
             </div>
           ))}
-          <Button variant="ghost" onClick={() => setTiers([...tiers, { min_qty: "10", discount_pct: "10" }])} data-testid="add-tier">
-            ＋ {t("facts.bulk_add")}
+          <Button variant="secondary" onClick={() => setTiers([...tiers, { min_qty: "10", discount_pct: "10" }])} data-testid="add-tier">
+            <Plus className="h-5 w-5" aria-hidden /> {t("facts.bulk_add")}
           </Button>
         </div>
+      </Card>
 
-        <label className="flex min-h-12 items-center gap-3 text-lg">
-          <input type="checkbox" checked={custom} onChange={(e) => setCustom(e.target.checked)} className="h-6 w-6 accent-clay-600" />
-          {t("facts.custom")}
-        </label>
+      <Card className="space-y-4">
+        <h2 className="text-lg font-medium">{t("facts.delivery_title")}</h2>
         <Field label={t("facts.delivery")}>
           <input className={inputCls} value={delivery} placeholder={t("facts.delivery_ph")}
             onChange={(e) => setDelivery(e.target.value)} data-testid="delivery" />
         </Field>
+        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-base">
+          <span>{t("facts.custom")}</span>
+          <input type="checkbox" role="switch" checked={custom} onChange={(e) => setCustom(e.target.checked)}
+            className="peer sr-only" />
+          <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full bg-stone-300 transition peer-checked:bg-ink peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-clay-600 after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />
+        </label>
       </Card>
 
-      {problem && <p role="alert" className="font-semibold text-red-700">{problem}</p>}
-      <Button onClick={submit} data-testid="generate">{t("facts.generate")}</Button>
+      {problem && <p role="alert" className="font-medium text-bad-700">{problem}</p>}
+      <StickyBar>
+        <Button onClick={submit} data-testid="generate">
+          <Wand2 className="h-5 w-5" aria-hidden /> {t("facts.generate")}
+        </Button>
+      </StickyBar>
     </div>
   );
 }
@@ -213,8 +269,10 @@ const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
 function Review({ product, onChange }: { product: Product; onChange: (p: Product) => void }) {
   const { t, lang: uiLang } = useApp();
+  const toast = useToast();
+  const navigate = useNavigate();
   const langs = (["en", "hi", "pa"] as const).filter((l) => product.listing?.[l]);
-  const [tab, setTab] = useState<string>(langs.includes(uiLang) ? uiLang : "en");
+  const [tab, setTab] = useState<"en" | "hi" | "pa">(langs.includes(uiLang) ? uiLang : "en");
   const [edits, setEdits] = useState<Record<string, EditState>>(() =>
     Object.fromEntries(langs.map((l) => [l, toEdit(product.listing![l])])));
   const [dirty, setDirty] = useState(false);
@@ -248,54 +306,61 @@ function Review({ product, onChange }: { product: Product; onChange: (p: Product
       let p = dirty ? await saveEdits() : product;
       if (action === "publish") p = await api.publish(product.id);
       onChange(p);
-      setNote(action === "publish" ? t("rev.published") : t("rev.saved"));
+      const msg = action === "publish" ? t("rev.published") : t("rev.saved");
+      setNote(msg);
+      toast(msg);
     } catch (err) {
       setError(err);
+      toast(errorText(err, t), "error");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="space-y-4">
-      <PageTitle back>{t("rev.title")}</PageTitle>
-      <div className="flex items-center gap-3">
-        <Thumb src={product.image_url} className="h-20 w-20" />
-        <div>
-          <Badge tone={product.status === "published" ? "green" : "grey"}>
+    <div className="rise">
+      {product.status !== "published" && <StepIndicator current={4} />}
+      <Heading title={t("rev.title")} sub={t("rev.sub")} />
+
+      <div className="mt-5 flex items-center gap-3">
+        <Thumb src={product.image_url} alt={product.listing?.en?.title ?? ""} className="h-20 w-20" />
+        <div className="min-w-0">
+          <StatusChip tone={product.status === "published" ? "green" : "grey"}>
             {product.status === "published" ? t("status.published") : t("status.draft")}
-          </Badge>
-          <p className="mt-1 text-stone-600">
+          </StatusChip>
+          <p className="mt-1.5 text-[15px] text-muted">
             {t("rev.price_line", { price: rupees(product.list_price), floor: rupees(product.floor_price) })}
           </p>
         </div>
       </div>
 
       {v && (
-        <div className="rounded-2xl bg-green-50 p-3 text-green-900 ring-1 ring-green-200" data-testid="verified">
-          ✅ {t("rev.verified", { ok, all: v.checks.length })}
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <StatTile testId="verified" value={<span className="inline-flex items-center gap-2"><ShieldCheck className="h-6 w-6 text-ok-700" aria-hidden />{ok}/{v.checks.length}</span>}
+            label={t("rev.checked")} />
+          <StatTile value={v.removed_sentences.length} label={t("rev.removed")} accent={v.removed_sentences.length > 0} />
         </div>
       )}
+
       {!!v?.removed_sentences.length && (
-        <div className="rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200" data-testid="removed">
-          <p className="font-semibold text-amber-900">✂️ {t("rev.removed")}</p>
-          <p className="mb-1 text-sm text-amber-800">{t("rev.removed_hint")}</p>
-          <ul className="list-disc pl-5 text-amber-900 line-through decoration-amber-500">
+        <details data-testid="removed" className="group mt-3 rounded-card bg-warn-50 p-4 ring-1 ring-warn-200">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 font-medium text-warn-800">
+            <span className="flex items-center gap-2"><Scissors className="h-5 w-5" aria-hidden />{t("rev.removed")}</span>
+            <ChevronDown className="h-5 w-5 transition group-open:rotate-180" aria-hidden />
+          </summary>
+          <p className="mt-1 text-sm text-warn-800">{t("rev.removed_hint")}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-warn-800 line-through decoration-warn-800/50">
             {v.removed_sentences.map((s, i) => <li key={i}>{s}</li>)}
           </ul>
-        </div>
+        </details>
       )}
 
-      <div className="flex gap-2" role="tablist">
-        {langs.map((l) => (
-          <button key={l} role="tab" aria-selected={tab === l} onClick={() => setTab(l)} data-testid={`tab-${l}`}
-            className={`min-h-12 flex-1 rounded-xl text-lg font-bold ${tab === l ? "bg-clay-600 text-white" : "bg-white ring-1 ring-stone-200"}`}>
-            {l.toUpperCase()}
-          </button>
-        ))}
+      <div className="mt-5">
+        <Segmented value={tab} onChange={setTab} testIdPrefix="tab-"
+          options={langs.map((l) => ({ value: l, label: l.toUpperCase() }))} />
       </div>
 
-      <Card className="space-y-4">
+      <Card className="mt-3 space-y-4">
         <Field label={t("rev.listing_title")}>
           <input className={inputCls} value={e.title} onChange={set("title")} data-testid="edit-title" />
         </Field>
@@ -314,20 +379,31 @@ function Review({ product, onChange }: { product: Product; onChange: (p: Product
       </Card>
 
       {product.attributes?.attributes && (
-        <details className="rounded-2xl bg-white p-3 ring-1 ring-stone-200">
-          <summary className="min-h-10 cursor-pointer text-lg font-semibold">{t("saw.title")}</summary>
+        <details className="group mt-3 rounded-card bg-white p-4 shadow-soft">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between text-base font-medium">
+            {t("saw.title")}
+            <ChevronDown className="h-5 w-5 transition group-open:rotate-180" aria-hidden />
+          </summary>
           <AttributesView attributes={product.attributes.attributes} />
         </details>
       )}
 
       <ErrorBox error={error} />
-      {note && <p role="status" className="text-center text-lg font-semibold text-green-700" data-testid="review-note">{note}</p>}
-      <div className="grid grid-cols-2 gap-3">
+      {note && (
+        <p className="mt-4 text-center text-[15px] font-medium text-ok-700" data-testid="review-note">
+          {note}
+          {product.status === "published" && (
+            <button onClick={() => navigate("/seller")} className="ml-2 underline underline-offset-4">{t("nav.home")}</button>
+          )}
+        </p>
+      )}
+
+      <StickyBar>
         <Button variant="secondary" disabled={busy || !dirty} onClick={() => run("save")}>{t("common.save")}</Button>
-        <Button disabled={busy || product.status === "published" && !dirty} onClick={() => run("publish")} data-testid="publish">
+        <Button disabled={busy || (product.status === "published" && !dirty)} onClick={() => run("publish")} data-testid="publish">
           {t("rev.publish")}
         </Button>
-      </div>
+      </StickyBar>
     </div>
   );
 }

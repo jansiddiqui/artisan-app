@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { Camera, Images, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router";
 import { api, prepareImage } from "../../api";
 import { useApp } from "../../state";
-import { Button, ErrorBox, LoadingSteps, PageTitle } from "../../ui";
+import { AiProgress, Button, ErrorBox, Heading, StepIndicator, StickyBar } from "../../ui";
 
 /** Step 1: take/choose a photo, then analyse it. Continues on the product page. */
 export default function AddProduct() {
@@ -43,38 +44,59 @@ export default function AddProduct() {
     }
   }
 
-  if (busy) return <LoadingSteps steps={[t("load.photo1"), t("load.photo2"), t("load.photo3")]} />;
+  if (busy) {
+    return (
+      <div>
+        <StepIndicator current={2} />
+        <AiProgress image={preview} steps={[t("load.photo1"), t("load.photo2"), t("load.photo3")]} />
+      </div>
+    );
+  }
 
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => { setProblem(""); setFile(e.target.files?.[0] ?? null); };
 
   return (
-    <div className="space-y-4">
-      <PageTitle back>{t("add.title")}</PageTitle>
-      <p className="text-lg text-stone-600">{t("add.photo_hint")}</p>
+    <div className="rise">
+      <StepIndicator current={1} />
+      <Heading title={t("add.title")} sub={t("add.sub")} />
 
       {/* Camera on phones; the second input opens the gallery / file picker. */}
       <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
       <input ref={gallery} type="file" accept="image/*" className="hidden" onChange={pick} data-testid="photo-input" />
 
-      {preview ? (
-        <img src={preview} alt="" data-testid="photo-preview"
-          className="aspect-square w-full rounded-2xl object-cover ring-1 ring-stone-200" />
-      ) : (
-        <button onClick={() => camera.current?.click()}
-          className="flex aspect-square w-full flex-col items-center justify-center gap-3 rounded-2xl border-4 border-dashed border-clay-300 bg-white text-clay-700">
-          <span className="text-7xl">📷</span>
-          <span className="text-xl font-semibold">{t("add.camera")}</span>
-        </button>
-      )}
-
-      <div className="grid grid-cols-2 gap-3">
-        <Button variant="secondary" onClick={() => camera.current?.click()}>📷 {preview ? t("add.change") : t("add.camera")}</Button>
-        <Button variant="secondary" onClick={() => gallery.current?.click()}>🖼️ {t("add.gallery")}</Button>
+      <div className="mt-6">
+        {preview ? (
+          <img src={preview} alt="" data-testid="photo-preview"
+            className="aspect-square w-full rounded-card object-cover shadow-soft" />
+        ) : (
+          <button onClick={() => camera.current?.click()}
+            className="flex aspect-square w-full flex-col items-center justify-center gap-4 rounded-card border-2 border-dashed border-clay-200 bg-white/70 text-ink transition hover:bg-white">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-clay-50 text-clay-600">
+              <Camera className="h-9 w-9" aria-hidden />
+            </span>
+            <span className="text-lg font-medium">{t("add.camera")}</span>
+            <span className="max-w-[16rem] text-center text-[15px] text-muted">{t("add.photo_hint")}</span>
+          </button>
+        )}
       </div>
 
-      {problem && <p role="alert" className="font-semibold text-red-700">{problem}</p>}
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <Button variant="secondary" onClick={() => camera.current?.click()}>
+          <Camera className="h-5 w-5" aria-hidden /> {preview ? t("add.change") : t("add.camera")}
+        </Button>
+        <Button variant="secondary" onClick={() => gallery.current?.click()}>
+          <Images className="h-5 w-5" aria-hidden /> {t("add.gallery")}
+        </Button>
+      </div>
+
+      {problem && <p role="alert" className="mt-4 font-medium text-bad-700">{problem}</p>}
       <ErrorBox error={error} onRetry={file ? analyse : undefined} />
-      <Button onClick={analyse} disabled={!file} data-testid="analyze">{t("add.analyze")}</Button>
+
+      <StickyBar>
+        <Button onClick={analyse} disabled={!file} data-testid="analyze">
+          <Sparkles className="h-5 w-5" aria-hidden /> {t("add.analyze")}
+        </Button>
+      </StickyBar>
     </div>
   );
 }

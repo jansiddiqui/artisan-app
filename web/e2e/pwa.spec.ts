@@ -131,7 +131,8 @@ test("production build is an installable PWA that never caches the API", async (
   // Deep link (SPA route) works, also offline thanks to the precached shell
   await context.setOffline(true);
   await page.goto("/seller/inbox");
-  await expect(page.locator("header")).toContainText("Kaarigar Connect");
+  await expect(page.getByRole("img", { name: "Kaarigar Connect" })).toBeVisible(); // header logo
+  await expect(page.locator("h1")).toContainText("Welcome to Kaarigar Connect");
   await expect(page).toHaveURL(/\/welcome$/); // no user yet -> onboarding
   await context.setOffline(false);
 });

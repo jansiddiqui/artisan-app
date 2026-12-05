@@ -1,63 +1,100 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { api, listingIn, rupees, type Product } from "../../api";
+import { ChevronRight, ImagePlus, Inbox } from "lucide-react";
+import { Link } from "react-router";
+import { api, listingIn, rupees, type PendingDraft, type Product } from "../../api";
 import { useApp } from "../../state";
-import { Badge, Button, Card, ErrorBox, PageTitle, Spinner, Thumb, usePolling } from "../../ui";
+import {
+  EmptyState, ErrorBox, Heading, SectionTitle, SkeletonGrid, StatTile, StatusChip, Thumb, timeAgo, usePolling,
+} from "../../ui";
 
 export default function SellerHome() {
   const { t, user, lang } = useApp();
-  const navigate = useNavigate();
   const [products, setProducts] = useState<Product[] | null>(null);
-  const [pending, setPending] = useState(0);
+  const [pending, setPending] = useState<PendingDraft[]>([]);
   const [error, setError] = useState<unknown>(null);
 
   usePolling(async () => {
     try {
       const [p, d] = await Promise.all([api.sellerProducts(user!.id), api.pending(user!.id)]);
       setProducts(p);
-      setPending(d.length);
+      setPending(d);
       setError(null);
     } catch (e) {
       setError(e);
     }
   }, 10000, [user?.id]);
 
+  const byId = Object.fromEntries((products ?? []).map((p) => [p.id, p]));
+  const published = products?.filter((p) => p.status === "published").length ?? 0;
+  const firstName = user?.name.split(/[\s-]/)[0] ?? "";
+
   return (
-    <div className="space-y-4">
-      <PageTitle>{t("home.title")}</PageTitle>
+    <div className="rise">
+      <Heading title={t("hello.name", { name: firstName })} sub={t("home.sub")} />
 
-      {pending > 0 && (
-        <Link to="/seller/inbox" data-testid="pending-banner"
-          className="flex min-h-14 items-center gap-3 rounded-2xl bg-amber-100 px-4 font-semibold text-amber-900">
-          <span className="text-2xl">📥</span>
-          {pending === 1 ? t("home.pending_one") : t("home.pending", { n: pending })}
-        </Link>
-      )}
-
-      <Button onClick={() => navigate("/seller/add")} data-testid="add-product" className="text-xl">
-        ＋ {t("home.add")}
-      </Button>
+      <div className="mt-6 grid grid-cols-3 gap-2.5">
+        <StatTile value={products?.length ?? "–"} label={t("stat.products")} />
+        <StatTile value={pending.length} label={t("stat.replies")} accent={pending.length > 0} />
+        <StatTile value={published} label={t("stat.published")} />
+      </div>
 
       <ErrorBox error={error} />
-      {products === null && !error && <Spinner />}
-      {products?.length === 0 && <p className="py-6 text-center text-lg text-stone-500">{t("home.empty")}</p>}
 
-      <div className="space-y-3">
-        {products?.map((p) => (
-          <Link key={p.id} to={`/seller/products/${p.id}`} data-testid="product-row">
-            <Card className="mb-3 flex items-center gap-3">
-              <Thumb src={p.image_url} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-lg font-semibold">{listingIn(p, lang)?.title ?? "…"}</p>
-                <p className="text-stone-600">{rupees(p.list_price)}</p>
+      {pending.length > 0 && (
+        <>
+          <SectionTitle action={
+            <Link to="/seller/inbox" className="inline-flex min-h-11 items-center gap-0.5 text-[15px] font-medium text-muted hover:text-ink">
+              {t("common.see_all")} <ChevronRight className="h-4 w-4" aria-hidden />
+            </Link>}>
+            {t("home.replies_title")}
+          </SectionTitle>
+          <Link to="/seller/inbox" data-testid="pending-banner" className="block space-y-2.5"
+            aria-label={pending.length === 1 ? t("home.pending_one") : t("home.pending", { n: pending.length })}>
+            {pending.slice(0, 2).map((d) => (
+              <div key={d.draft.id} className="flex items-center gap-3 rounded-card bg-white p-3 shadow-soft">
+                <Thumb src={byId[d.product_id]?.image_url} className="h-12 w-12" />
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 text-[15px] leading-snug text-ink">{d.buyer_message?.text}</p>
+                  <p className="mt-0.5 text-[13px] text-muted">{timeAgo(d.draft.created_at, lang)}</p>
+                </div>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-clay-600" aria-label={t("inbox.unread")} />
               </div>
-              <Badge tone={p.status === "published" ? "green" : "grey"}>
-                {p.status === "published" ? t("status.published") : t("status.draft")}
-              </Badge>
-            </Card>
+            ))}
           </Link>
-        ))}
+        </>
+      )}
+
+      <SectionTitle>{t("home.title")}</SectionTitle>
+      {products === null && !error && <SkeletonGrid count={4} />}
+      {products?.length === 0 && (
+        <EmptyState icon={<ImagePlus className="h-6 w-6" aria-hidden />} text={t("home.empty")} />
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        {products?.map((p) => {
+          const title = listingIn(p, lang)?.title;
+          return (
+            <Link key={p.id} to={`/seller/products/${p.id}`} data-testid="product-row"
+              className="group rounded-card bg-white p-2 shadow-soft transition active:scale-[0.98]">
+              <div className="relative">
+                <Thumb src={p.image_url} alt={title ?? ""} className="aspect-square w-full rounded-[18px]" />
+                <StatusChip tone={p.status === "published" ? "green" : "grey"} className="absolute left-2 top-2 bg-white/90">
+                  {p.status === "published" ? t("status.published") : t("status.draft")}
+                </StatusChip>
+              </div>
+              <div className="px-1.5 pb-1.5 pt-2.5">
+                <p className="line-clamp-2 text-[15px] font-medium leading-snug">{title ?? "…"}</p>
+                <p className="mt-1 text-[15px] font-semibold text-clay-600">{rupees(p.list_price)}</p>
+              </div>
+            </Link>
+          );
+        })}
       </div>
+
+      {products !== null && pending.length === 0 && products.length > 0 && (
+        <p className="mt-6 flex items-center justify-center gap-2 text-sm text-muted">
+          <Inbox className="h-4 w-4" aria-hidden /> {t("inbox.empty")}
+        </p>
+      )}
     </div>
   );
 }

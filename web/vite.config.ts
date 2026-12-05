@@ -29,7 +29,8 @@ export default defineConfig({
       // (another origin: the Render backend) and product photos always come from the network.
       workbox: {
         navigateFallback: "/index.html",
-        globPatterns: ["**/*.{js,css,html,svg,png}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], // woff2 = self-hosted fonts, so text renders offline
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
       },
